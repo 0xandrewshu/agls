@@ -12,11 +12,11 @@ const tailBytes = 1 << 20
 // tailLines returns the complete lines in the last tailBytes of a file, or nil
 // if it can't be read.
 func tailLines(path string) [][]byte {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: transcript paths come from the agents' own state
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // read-only file: nothing to lose
 	info, err := f.Stat()
 	if err != nil {
 		return nil

@@ -1,0 +1,15 @@
+# gitleaks config, used by the secrets checks in utils/git_hooks/pre-commit and pre-push.
+# Extends gitleaks' default rules. For a one-off false positive, put a `gitleaks:allow` comment
+# on the line instead of widening an allowlist here.
+title = "aggz gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+# Test fixtures hold fake credentials on purpose. Real secrets don't belong in tests either, so keep this narrow.
+description = "Test files and fixtures: fake secrets on purpose"
+paths = [
+  '''_test\.go$''',
+  '''(^|/)testdata/''',
+]

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -157,5 +158,22 @@ func TestBackgroundCodexSessions(t *testing.T) {
 	}
 	if !isAppServer("/x/codex app-server --listen unix://") || isAppServer("codex resume abc") {
 		t.Error("isAppServer misclassified a command")
+	}
+}
+
+func TestTableColumns(t *testing.T) {
+	s := Session{AgentCLI: "claude", PID: 42, MemMB: 7}
+	for full, want := range map[bool]string{
+		false: "MACHINE=local AGENT=claude STATUS=- UPTIME=0s MODEL=- SESSION ID=- BRANCH=- CWD=-",
+		true:  "MACHINE=local AGENT=claude PID=42 STATUS=- UPTIME=0s MEM=7M MODEL=- SESSION ID=- BRANCH=- CWD=-",
+	} {
+		header, row := tableHeader(full), tableRow(s, full)
+		cells := make([]string, len(header))
+		for i := range header {
+			cells[i] = header[i] + "=" + row[i]
+		}
+		if got := strings.Join(cells, " "); got != want {
+			t.Errorf("full=%v: %s; want %s", full, got, want)
+		}
 	}
 }

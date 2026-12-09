@@ -177,11 +177,11 @@ func isRollout(path string) bool {
 // readCodexMeta reads the session_meta record on a rollout's first line, which
 // embeds the system prompt and so can be long.
 func readCodexMeta(path string) (codexMeta, bool) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: a session file the agent process holds open
 	if err != nil {
 		return codexMeta{}, false
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // read-only file: nothing to lose
 	line, err := bufio.NewReader(f).ReadBytes('\n')
 	if err != nil {
 		return codexMeta{}, false

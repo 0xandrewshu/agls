@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Pre-push checks for aggz. Runs only the checks the pushed changes need, then
+# fails the push if any check failed.
+#
+# Install once per clone (worktrees share it): `make tools hooks`.
+# Skip some:  SKIP=go-test-race,golangci-lint git push ...     Skip all:  git push --no-verify
+#
+# What "changed" means: the files that differ between the remote's copy of each pushed branch and
+# the commit being pushed. For a new branch, the base is where it forked from the remote's default
+# branch. The checks themselves run on the working tree, so uncommitted changes count too; the
+# hook warns when there are any.
+#
+# Which checks run:
+#   any change          gitleaks over the pushed commits (backstop for pre-commit's scan)
+#   Go files, go.mod    golangci-lint (lint + gofumpt/goimports) on changed lines only,
+#                       go mod tidy -diff, go vet, go test -race
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+ZERO=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+remote=${1:-origin}
+
+# --- Work out what's being pushed -------------------------------------------------------------
+
+default_branch() {
+  git symbolic-ref --quiet --short "refs/remotes/$remote/HEAD" 2>/dev/null || echo "$remote/main"
+}
+
+base=""    # base of the first pushed ref, for golangci-lint --new-from-rev
+ranges=()  # base..local per pushed ref, for gitleaks
+changed="" # newline-separated changed paths, across all pushed refs (read with -z, so unquoted)
+
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [[ $local_sha == "$ZERO" ]] && continue # branch deletion: nothing to check
+  if [[ $remote_sha != "$ZERO" ]] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    ref_base=$remote_sha
+  else
+    ref_base=$(git merge-base "$local_sha" "$(default_branch)" 2>/dev/null) || ref_base=""
+  fi
+  if [[ -z $ref_base ]]; then
+    # No common history (first push of a new repo): treat every file as changed.
+    changed+=$(git ls-tree -r -z --name-only "$local_sha" | tr '\0' '\n')$'\n'
+    ranges+=("$local_sha")
+    continue
+  fi
+  [[ -z $base ]] && base=$ref_base
+  changed+=$(git diff --name-only -z "$ref_base" "$local_sha" | tr '\0' '\n')$'\n'
+  ranges+=("$ref_base..$local_sha")
+done
+
+if ((${#ranges[@]} == 0)); then
+  exit 0 # only deletions
+fi
+
+changed_matches() { grep -qE "$1" <<<"$changed"; }
+
+go_changed=false; changed_matches '(\.go|^go\.(mod|sum))$' && go_changed=true
+
+# --- Checks -----------------------------------------------------------------------------------
+
+failed=()
+
+# How to fix each check, printed when it fails.
+fix_hint() {
+  case $1 in
+    secrets) printf '%s\n' "A real secret? Rewrite the commit to drop it, and rotate the secret." \
+      "A false positive? Add a 'gitleaks:allow' comment on the line, or an allowlist in .gitleaks.toml." ;;
+    golangci-lint) printf '%s\n' "Formatting: golangci-lint fmt <files>, then commit." \
+      "Lint findings: fix by hand (make lint lists the whole codebase's)." ;;
+    go-mod-tidy) echo "Fix: go mod tidy, then commit." ;;
+    go-vet) echo "Fix the findings above by hand (go vet ./...)." ;;
+    go-test-race) echo "Rerun: go test -race ./..." ;;
+  esac
+}
+
+skip() { printf 'pre-push: skip  %-16s (%s)\n' "$1" "$2"; }
+
+run() {
+  local name=$1
+  shift
+  case ",${SKIP:-}," in *",$name,"*) skip "$name" "SKIP"; return ;; esac
+  local start=$SECONDS out
+  if out=$("$@" 2>&1); then
+    printf 'pre-push: ok    %-16s (%ds)\n' "$name" $((SECONDS - start))
+  else
+    printf 'pre-push: FAIL  %-16s (%ds)\n' "$name" $((SECONDS - start))
+    printf '%s\n' "$out" | sed 's/^/    /'
+    local line
+    while IFS= read -r line; do printf '    > %s\n' "$line"; done < <(fix_hint "$name")
+    failed+=("$name")
+  fi
+}
+
+need() {
+  command -v "$1" >/dev/null || { echo "$1 not installed: run make tools"; return 1; }
+}
+
+secrets_check() {
+  need gitleaks || return 1
+  # Leaks exit 3, so any other failure is gitleaks itself (for example a bad .gitleaks.toml).
+  # --diff-merges=separate makes git log show merge commits' diffs, so a secret added while
+  # resolving a merge conflict is scanned too (git 2.31+).
+  local r rc
+  for r in "${ranges[@]}"; do
+    gitleaks git --no-banner --redact --verbose --no-color --log-level error --config .gitleaks.toml \
+      --exit-code 3 --log-opts="--diff-merges=separate $r" .
+    rc=$?
+    ((rc == 3)) && { echo "gitleaks found secrets in $r"; return 1; }
+    ((rc != 0)) && { echo "gitleaks failed to run (check .gitleaks.toml)"; return 1; }
+  done
+  return 0
+}
+
+lint_check() {
+  need golangci-lint || return 1
+  if [[ -n $base ]]; then
+    golangci-lint run --new-from-rev="$base" ./...
+  else
+    golangci-lint run ./...
+  fi
+}
+
+if [[ -n $(git status --porcelain) ]]; then
+  echo "pre-push: warning: uncommitted changes; checks run on the working tree, not the pushed commits"
+fi
+
+run secrets secrets_check
+
+if $go_changed; then
+  run golangci-lint lint_check
+  run go-mod-tidy   go mod tidy -diff
+  run go-vet        go vet ./...
+  run go-test-race  go test -race ./...
+else
+  skip go "no Go files changed"
+fi
+
+if ((${#failed[@]})); then
+  echo "pre-push: ${#failed[@]} check(s) failed: ${failed[*]}. Push aborted." \
+    "Fix and push again, skip with SKIP=<check>, or bypass all with --no-verify."
+  exit 1
+fi

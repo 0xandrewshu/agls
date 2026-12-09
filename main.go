@@ -1,10 +1,11 @@
-// Command aggz lists the Claude Code and Codex agents running on this machine.
-// It runs locally (macOS or Linux) and only reads: ps, lsof, git and the agents'
-// own state directories.
+// Command aggz lists the Claude Code and Codex agents running on this machine
+// and on others it reaches over SSH. It runs on macOS or Linux and only reads:
+// ps, lsof, git and the agents' own state directories.
 package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 // Session is one running agent process. Field names follow `abtop --json` where
 // both tools report the same thing. Unknown values are omitted.
 type Session struct {
+	Host        string  `json:"host,omitempty"` // the machine, set by ls
 	AgentCLI    string  `json:"agent_cli"`
 	PID         int     `json:"pid"`
 	PPID        int     `json:"ppid"`
@@ -57,49 +59,40 @@ type Child struct {
 // version is set by the release build (utils/release/internal/release-build.sh).
 var version = "dev"
 
-type output struct {
-	GeneratedAtMS int64     `json:"generated_at_ms"`
-	Sessions      []Session `json:"sessions"`
-}
-
 func main() {
-	asJSON := flag.Bool("json", false, "print JSON instead of a table")
-	showVersion := flag.Bool("version", false, "print the version and exit")
-	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: aggz [--json | --version]\n\nList running Claude Code and Codex agents.")
-		flag.PrintDefaults()
+	var name string
+	if len(os.Args) > 1 {
+		name = os.Args[1]
 	}
-	flag.Parse()
-	if flag.NArg() > 0 {
-		flag.Usage()
+	commands := map[string]func([]string, io.Writer, io.Writer) error{
+		"ls": ls, "sessions": listSessions, "traces": traces,
+		"version": versionCommand, "update": update,
+		"help": help, "jq-recipes": jqRecipes,
+	}
+	command, ok := commands[name]
+	switch {
+	case ok:
+	case name == "--help" || name == "-help" || name == "-h":
+		fmt.Fprintln(os.Stderr, usage)
+		return
+	default:
+		// There is no default command. The error goes last, where an older aggz
+		// asking over SSH picks it up. Not exit 127: it reads that as "not
+		// installed".
+		fmt.Fprintln(os.Stderr, usage)
+		if name == "" {
+			fmt.Fprintln(os.Stderr, "\naggz: command not found")
+		} else {
+			fmt.Fprintf(os.Stderr, "\naggz: command not found: %s\n", dash(name))
+		}
 		os.Exit(2)
 	}
-	if *showVersion {
-		fmt.Println("aggz", version)
-		return
-	}
-	if err := run(os.Stdout, *asJSON); err != nil {
+	switch err := command(os.Args[2:], os.Stdout, os.Stderr); {
+	case errors.Is(err, flag.ErrHelp):
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "aggz:", err)
 		os.Exit(1)
 	}
-}
-
-func run(w io.Writer, asJSON bool) error {
-	now := time.Now()
-	sessions, warnings, err := collect(now)
-	if err != nil {
-		return err
-	}
-	for _, warning := range warnings {
-		fmt.Fprintln(os.Stderr, "aggz: warning:", warning)
-	}
-	if asJSON {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(output{GeneratedAtMS: now.UnixMilli(), Sessions: sessions})
-	}
-	return printTable(w, sessions)
 }
 
 // collect finds agent processes and fills in what each one's state files say.
@@ -193,6 +186,13 @@ func addCodexServerSessions(sessions []Session, hosts map[int]Session, threads [
 	return sessions
 }
 
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -200,19 +200,58 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func printTable(w io.Writer, sessions []Session) error {
-	if len(sessions) == 0 {
-		_, err := fmt.Fprintln(w, "No running Claude or Codex agents.")
-		return err
-	}
+// localName is what this machine is called in listings.
+const localName = "local"
+
+const (
+	fullHelp = "add the PID and MEM columns to the table"
+	jsonHelp = "print JSON instead of a table"
+	noMatch  = "No agents match the filter."
+)
+
+// filterFlag defines --filter-jq and its shorthand.
+func filterFlag(flags *flag.FlagSet) *string {
+	expr := flags.String("filter-jq", "", filterHelp)
+	flags.StringVar(expr, "f", "", "short for --filter-jq")
+	return expr
+}
+
+// boolFlag defines a flag and its one-letter shorthand.
+func boolFlag(flags *flag.FlagSet, long, short, help string) *bool {
+	value := flags.Bool(long, false, help)
+	flags.BoolVar(value, short, false, "short for --"+long)
+	return value
+}
+
+func printTable(w io.Writer, sessions []Session, full bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "AGENT\tPID\tSTATUS\tUPTIME\tMEM\tMODEL\tSESSION ID\tBRANCH\tCWD")
+	// tabwriter buffers, so write errors surface from Flush.
+	_, _ = fmt.Fprintln(tw, strings.Join(tableHeader(full), "\t"))
 	for _, s := range sessions {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%dM\t%s\t%s\t%s\t%s\n",
-			s.AgentCLI, s.PID, dash(s.Status), uptime(s.ElapsedSecs), s.MemMB,
-			dash(s.Model), dash(s.SessionID), dash(s.GitBranch), dash(s.CWD))
+		_, _ = fmt.Fprintln(tw, strings.Join(tableRow(s, full), "\t"))
 	}
 	return tw.Flush()
+}
+
+func tableHeader(full bool) []string {
+	return columns(full, "MACHINE", "AGENT", "PID", "STATUS", "UPTIME", "MEM", "MODEL", "SESSION ID", "BRANCH", "CWD")
+}
+
+func tableRow(s Session, full bool) []string {
+	machine := s.Host
+	if machine == "" {
+		machine = localName
+	}
+	return columns(full, dash(machine), dash(s.AgentCLI), strconv.Itoa(s.PID), dash(s.Status), uptime(s.ElapsedSecs),
+		fmt.Sprintf("%dM", s.MemMB), dash(s.Model), dash(s.SessionID), dash(s.GitBranch), dash(s.CWD))
+}
+
+// columns takes every cell and, unless full, drops PID and MEM.
+func columns(full bool, machine, agent, pid, status, up, mem, model, id, branch, cwd string) []string {
+	if full {
+		return []string{machine, agent, pid, status, up, mem, model, id, branch, cwd}
+	}
+	return []string{machine, agent, status, up, model, id, branch, cwd}
 }
 
 // dash fills empty cells and strips control characters, so a hostile branch or

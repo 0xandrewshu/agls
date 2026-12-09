@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Pre-commit checks for aggz: the sub-second ones, scoped to the STAGED files. Slower checks
+# (lint, vet, tests) run in utils/git_hooks/pre-push.
+#
+# Install once per clone: `make tools hooks`.
+# Skip some:  SKIP=secrets,size git commit ...     Skip all:  git commit --no-verify
+#
+# Each check runs only when matching files are staged, in this order:
+#   size     block files over 100 KB (go.sum exempt). Plans are split, never bypassed.
+#   format   gofumpt + goimports (per .golangci.yml) on staged .go files: fixed and re-staged
+#            when the whole file is staged; when it also has unstaged edits, the staged copy
+#            is only checked (and blocks), so those edits are never swept into the commit.
+#   secrets  gitleaks on the staged diff (.gitleaks.toml), after format so it scans the final
+#            index. A leak blocks the commit.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+MAX_SIZE=102400 # 100 KB
+
+# Added, copied, modified or renamed; deletions need no checks.
+# NUL-delimited, so git doesn't quote unusual paths (such as non-ASCII names).
+files=()
+while IFS= read -r -d '' f; do files+=("$f"); done < <(git diff --cached --name-only -z --diff-filter=ACMR)
+((${#files[@]})) || exit 0
+
+failed=()
+skipped() {
+  case ",${SKIP:-}," in *",$1,"*) printf 'pre-commit: skip  %-8s (SKIP)\n' "$1"; return 0 ;; esac
+  return 1
+}
+fail() { printf 'pre-commit: FAIL  %s\n' "$1"; failed+=("$1"); }
+hint() { printf '    %s\n' "$@"; }
+need() {
+  command -v "$1" >/dev/null || { fail "$2"; hint "$1 not installed: run make tools"; return 1; }
+}
+
+# --- size ----------------------------------------------------------------------------------
+if ! skipped size; then
+  big=() big_plan=false
+  for f in "${files[@]}"; do
+    [[ $f == go.sum ]] && continue
+    # The staged blob's size, not the working tree's.
+    size=$(git cat-file -s ":$f" 2>/dev/null) || continue
+    if ((size > MAX_SIZE)); then
+      big+=("$f ($((size / 1024)) KB)")
+      [[ $f == plans/*.md ]] && big_plan=true
+    fi
+  done
+  if ((${#big[@]})); then
+    fail size
+    hint "Files over 100 KB:" "${big[@]/#/  }"
+    if $big_plan; then
+      hint "A plan over 100 KB: continue it in a new plan with /plan-spinoff replace."
+      hint "Don't bypass this for plans: an agent has to be able to read a plan whole."
+    fi
+    hint "Anything else: shrink or split it, or bypass once with SKIP=size."
+  fi
+fi
+
+# --- format --------------------------------------------------------------------------------
+go_files=()
+for f in "${files[@]}"; do [[ $f == *.go ]] && go_files+=("$f"); done
+if ((${#go_files[@]})) && ! skipped format && need golangci-lint format; then
+  fix=() check=()
+  for f in "${go_files[@]}"; do
+    if git diff --quiet -- "$f"; then fix+=("$f"); else check+=("$f"); fi
+  done
+  if ((${#fix[@]})); then
+    if golangci-lint fmt "${fix[@]}"; then
+      git add -- "${fix[@]}"
+    else
+      fail format
+    fi
+  fi
+  if ((${#check[@]})); then
+    # Check the staged copy, not the working tree: write each staged blob to a temp tree at
+    # the same relative path and format-check that, with the repo's config.
+    tmp=$(mktemp -d)
+    for f in "${check[@]}"; do
+      mkdir -p "$tmp/$(dirname "$f")" && git show ":$f" >"$tmp/$f"
+    done
+    out=$(cd "$tmp" && golangci-lint fmt --diff --config "$OLDPWD/.golangci.yml" "${check[@]}" 2>&1)
+    rm -rf "$tmp"
+    if [[ -n $out ]]; then
+      fail format
+      printf '%s\n' "$out" | sed 's/^/    /'
+      hint "The staged copies need formatting, and these files have unstaged edits too, so the hook won't fix them."
+      hint "Fix: golangci-lint fmt ${check[*]}, then stage and commit."
+    fi
+  fi
+fi
+
+# --- secrets -------------------------------------------------------------------------------
+# --redact keeps the values out of the output. Leaks exit 3, so any other failure is gitleaks
+# itself (for example a bad .gitleaks.toml).
+if ! skipped secrets && need gitleaks secrets; then
+  gitleaks git --pre-commit --staged --config .gitleaks.toml --redact --verbose --no-color --no-banner \
+    --log-level error --exit-code 3 .
+  case $? in
+    0) ;;
+    3)
+      fail secrets
+      hint "A real secret? Unstage it, and rotate it if it was ever pushed or shared."
+      hint "A false positive? Add a 'gitleaks:allow' comment on the line, or an allowlist in .gitleaks.toml."
+      ;;
+    *)
+      fail secrets
+      hint "gitleaks failed to run (see above; check .gitleaks.toml). Bypass once with SKIP=secrets."
+      ;;
+  esac
+fi
+
+if ((${#failed[@]})); then
+  echo "pre-commit: failed: ${failed[*]}. Fix and commit again, skip with SKIP=<check>, or bypass with --no-verify."
+  exit 1
+fi

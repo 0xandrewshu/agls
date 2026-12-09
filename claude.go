@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // startSlackMS allows for ps reporting elapsed time in whole seconds.
@@ -23,7 +24,7 @@ type claudeRecord struct {
 }
 
 func enrichClaude(s *Session, root string) {
-	data, err := os.ReadFile(filepath.Join(root, "sessions", strconv.Itoa(s.PID)+".json"))
+	data, err := os.ReadFile(filepath.Join(root, "sessions", strconv.Itoa(s.PID)+".json")) //nolint:gosec // G304: the user's own config dir
 	if err != nil {
 		return
 	}
@@ -53,9 +54,11 @@ func (r claudeRecord) matches(pid int, procStartMS int64) bool {
 	return r.PID == pid && r.StartedAt >= procStartMS-startSlackMS
 }
 
+const plainIDChars = "-_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
 func isPlainID(id string) bool {
 	for _, c := range id {
-		if !(c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+		if !strings.ContainsRune(plainIDChars, c) {
 			return false
 		}
 	}

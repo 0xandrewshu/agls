@@ -34,7 +34,7 @@ type agent struct {
 func commandOutput(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: callers pass fixed program names, no shell
 	cmd.Env = append(os.Environ(), "LC_NUMERIC=C")
 	return cmd.Output()
 }

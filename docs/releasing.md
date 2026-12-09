@@ -8,7 +8,7 @@ aggz ships as GitHub releases on `0xandrewshu/agls`. What users fetch is in
 | `bin/release_cli.sh` | cuts a release: tags `main` and pushes the tag |
 | `.github/workflows/release.yml` | on a `vX.Y.Z` tag: tests, builds and publishes |
 | `utils/release/internal/release-build.sh` | builds the archives: linux and darwin, amd64 and arm64 |
-| `utils/release/external/install.sh` | downloads a release, checks its SHA-256 and installs it |
+| `utils/release/external/install.sh` | downloads a release, checks its SHA-256 and installs it; also built into `aggz update` |
 
 ## Install options
 
