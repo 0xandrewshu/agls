@@ -1,4 +1,4 @@
-module aggz
+module agls
 
 go 1.23
 

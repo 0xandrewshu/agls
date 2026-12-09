@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds aggz for every platform it's released on, as <out-dir>/aggz_<os>_<arch>.tar.gz plus
+# Builds agls for every platform it's released on, as <out-dir>/agls_<os>_<arch>.tar.gz plus
 # checksums.txt (SHA-256). Runs in release.yml, or on a developer machine to try a build.
 # utils/release/external/install.sh downloads by these names.
 #
@@ -22,9 +22,9 @@ archives=()
 for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   echo "== $target"
   CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath \
-    -ldflags "-s -w -X main.version=$version" -o "$work/aggz" .
-  archive=aggz_${target/\//_}.tar.gz
-  tar -czf "$out/$archive" -C "$work" aggz
+    -ldflags "-s -w -X main.version=$version" -o "$work/agls" .
+  archive=agls_${target/\//_}.tar.gz
+  tar -czf "$out/$archive" -C "$work" agls
   archives+=("$archive")
 done
 

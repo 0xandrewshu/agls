@@ -15,9 +15,9 @@ func remoteTraceCommand(id string) (string, error) {
 	if !isPlainID(id) || strings.HasPrefix(id, "-") {
 		return "", fmt.Errorf("not a session ID: %q", id)
 	}
-	return `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v aggz >/dev/null || exit 127; ` +
-		`aggz --help 2>&1 | grep -q "aggz traces " || { echo "aggz there is too old for traces; update it" >&2; exit 1; }; ` +
-		`exec aggz traces ` + id + `'`, nil
+	return `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v agls >/dev/null || exit 127; ` +
+		`agls --help 2>&1 | grep -q "agls traces " || { echo "agls there is too old for traces; update it" >&2; exit 1; }; ` +
+		`exec agls traces ` + id + `'`, nil
 }
 
 // copyRemoteTrace streams a transcript from another machine. Transcripts can be
@@ -30,7 +30,7 @@ func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
 	const connect = 10 * time.Second
 	targets, _, _, configErr := remoteTargets(newSSHRunner(2 * connect))
 	if configErr != nil {
-		_, _ = fmt.Fprintln(stderr, "aggz: warning: config ignored:", dash(configErr.Error()))
+		_, _ = fmt.Fprintln(stderr, "agls: warning: config ignored:", dash(configErr.Error()))
 	}
 	t := selectTargets(targets, []string{host})[0]
 	if !safeDest(t.Dest) {
@@ -44,10 +44,10 @@ func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 127 {
-			return fmt.Errorf("%s: aggz isn't installed there", dash(host))
+			return fmt.Errorf("%s: agls isn't installed there", dash(host))
 		}
 		if line := lastLine(problem.String()); line != "" {
-			return fmt.Errorf("%s: %s", dash(host), dash(strings.TrimPrefix(line, "aggz: ")))
+			return fmt.Errorf("%s: %s", dash(host), dash(strings.TrimPrefix(line, "agls: ")))
 		}
 		return fmt.Errorf("%s: %w", dash(host), err)
 	}

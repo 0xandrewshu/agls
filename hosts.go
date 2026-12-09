@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// config is ~/.config/aggz/config.json: which other machines `aggz ls` asks.
+// config is ~/.config/agls/config.json: which other machines `agls ls` asks.
 type config struct {
 	Herdr *bool         `json:"herdr"` // saved Herdr machines; default true
 	Rex   *bool         `json:"rex"`   // Rex hosts with an ssh:// endpoint; default true
@@ -46,13 +46,13 @@ type target struct {
 
 func configDir() (string, error) {
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
-		return filepath.Join(dir, "aggz"), nil
+		return filepath.Join(dir, "agls"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "aggz"), nil
+	return filepath.Join(home, ".config", "agls"), nil
 }
 
 // loadConfig returns the defaults if there is no file. Unknown keys are errors,
@@ -179,7 +179,7 @@ func parseIncus(data []byte, src incusSource, knownHosts string) ([]target, []st
 			continue
 		}
 		// VMs are rebuilt often and reuse addresses, so their host keys are
-		// filed by name in aggz's own file and accepted on first sight.
+		// filed by name in agls's own file and accepted on first sight.
 		opts := []string{
 			"-o", "ProxyJump=" + src.Host,
 			"-o", "HostKeyAlias=" + in.Name,

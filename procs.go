@@ -211,7 +211,7 @@ func descendants(procs map[int]proc, pid int) []Child {
 	for len(queue) > 0 {
 		for _, child := range byParent[queue[0]] {
 			p := procs[child]
-			// Our own ps calls show up when aggz is run by an agent.
+			// Our own ps calls show up when agls is run by an agent.
 			if seen[child] || agentKind(p) != "" || child == os.Getpid() || p.PPID == os.Getpid() {
 				continue
 			}

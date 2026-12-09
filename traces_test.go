@@ -46,7 +46,7 @@ func TestRunningTrace(t *testing.T) {
 	}
 }
 
-// The `jq` blocks in docs/trace-recipes.md, which `aggz jq-recipes` prints, must
+// The `jq` blocks in docs/trace-recipes.md, which `agls jq-recipes` prints, must
 // give the same result for both agents' formats.
 func TestTraceRecipes(t *testing.T) {
 	doc, err := os.ReadFile("docs/trace-recipes.md")

@@ -109,15 +109,15 @@ func TestQueryHosts(t *testing.T) {
 
 // The remote command must pick the local listing each release understands.
 func TestRemoteCommand(t *testing.T) {
-	if !strings.Contains(usage, "aggz ls ") {
+	if !strings.Contains(usage, "agls ls ") {
 		t.Fatal("usage lacks the text remoteCommand looks for")
 	}
 	for _, c := range []struct{ name, help, want string }{
 		{"current", usage, "ls --json local"},
-		{"before ls", "Usage: aggz [--json | --version]", "--json"},
+		{"before ls", "Usage: agls [--json | --version]", "--json"},
 	} {
 		home := t.TempDir()
-		fake := filepath.Join(home, ".local", "bin", "aggz")
+		fake := filepath.Join(home, ".local", "bin", "agls")
 		writeFile(t, fake, "#!/bin/sh\nif [ \"$1\" = --help ]; then cat >&2 <<'END'\n"+c.help+"\nEND\nelse echo \"$*\"; fi\n")
 		if err := os.Chmod(fake, 0o700); err != nil { //nolint:gosec // G302: the test runs it
 			t.Fatal(err)

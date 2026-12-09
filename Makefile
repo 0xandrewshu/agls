@@ -4,7 +4,7 @@ GITLEAKS_VERSION := v8.30.1
 .PHONY: build test lint tools hooks
 
 build:
-	go build -o aggz .
+	go build -o agls .
 
 test:
 	go test ./...

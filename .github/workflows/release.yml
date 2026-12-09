@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag vX.Y.Z builds aggz for every platform and publishes a GitHub release, which
+# Pushing a tag vX.Y.Z builds agls for every platform and publishes a GitHub release, which
 # utils/release/external/install.sh downloads from. How to cut one: docs/releasing.md.
 
 on:

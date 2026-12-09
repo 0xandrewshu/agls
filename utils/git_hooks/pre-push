@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pre-push checks for aggz. Runs only the checks the pushed changes need, then
+# Pre-push checks for agls. Runs only the checks the pushed changes need, then
 # fails the push if any check failed.
 #
 # Install once per clone (worktrees share it): `make tools hooks`.

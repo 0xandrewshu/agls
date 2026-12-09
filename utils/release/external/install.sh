@@ -1,13 +1,13 @@
 #!/bin/sh
-# Install aggz from its GitHub releases into ~/.local/bin, or update it there.
+# Install agls from its GitHub releases into ~/.local/bin, or update it there.
 #
 #   echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
 #     https://raw.githubusercontent.com/0xandrewshu/agls/main/utils/release/external/install.sh | sh
 #
 # While the repo is private, downloads need a token that can read it: $GH_TOKEN, else $GITHUB_TOKEN,
-# else `gh auth token`. Other settings, all optional (put them after the pipe: `| AGGZ_VERSION=… sh`):
-#   AGGZ_VERSION       the release to install, such as v0.1.0 (default: the latest)
-#   AGGZ_INSTALL_DIR   where to put aggz (default: ~/.local/bin)
+# else `gh auth token`. Other settings, all optional (put them after the pipe: `| AGLS_VERSION=… sh`):
+#   AGLS_VERSION       the release to install, such as v0.1.0 (default: the latest)
+#   AGLS_INSTALL_DIR   where to put agls (default: ~/.local/bin)
 #
 # See docs/releasing.md.
 set -eu
@@ -16,7 +16,7 @@ REPO=0xandrewshu/agls
 API="${GITHUB_API_URL:-https://api.github.com}/repos/$REPO/releases"
 
 die() {
-  echo "install aggz: $*" >&2
+  echo "install agls: $*" >&2
   exit 1
 }
 
@@ -67,36 +67,36 @@ main() {
   trap 'exit 1' HUP INT TERM
 
   release=latest
-  [ -z "${AGGZ_VERSION:-}" ] || release="tags/v${AGGZ_VERSION#v}"
+  [ -z "${AGLS_VERSION:-}" ] || release="tags/v${AGLS_VERSION#v}"
   fetch application/vnd.github+json "$API/$release" "$tmp/release.json" ||
-    die "can't read release ${AGGZ_VERSION:-latest} of $REPO. A 404 means there's no such release, or no token that can read the private repo: run 'gh auth login', or set GH_TOKEN"
+    die "can't read release ${AGLS_VERSION:-latest} of $REPO. A 404 means there's no such release, or no token that can read the private repo: run 'gh auth login', or set GH_TOKEN"
   tag=$(tr ',{}' '[\n*]' <"$tmp/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
   [ -n "$tag" ] || die "can't find the version in GitHub's answer"
 
-  archive=aggz_${os}_${arch}.tar.gz
+  archive=agls_${os}_${arch}.tar.gz
   asset checksums.txt
   asset "$archive"
   want=$(awk -v f="$archive" '$2 == f { print $1 }' "$tmp/checksums.txt")
   got=$(sha256 "$tmp/$archive")
   [ -n "$want" ] && [ "$want" = "$got" ] || die "checksum mismatch for $archive: want ${want:-(none listed)}, got $got"
-  tar -xzf "$tmp/$archive" -C "$tmp" aggz
+  tar -xzf "$tmp/$archive" -C "$tmp" agls
 
-  # Written beside the old aggz, then renamed over it: a running aggz keeps its file, and a failure
+  # Written beside the old agls, then renamed over it: a running agls keeps its file, and a failure
   # leaves the old one in place.
-  dir=${AGGZ_INSTALL_DIR:-$HOME/.local/bin}
+  dir=${AGLS_INSTALL_DIR:-$HOME/.local/bin}
   mkdir -p "$dir"
-  new=$(mktemp "$dir/.aggz.XXXXXX")
-  cat "$tmp/aggz" >"$new"
+  new=$(mktemp "$dir/.agls.XXXXXX")
+  cat "$tmp/agls" >"$new"
   chmod 755 "$new"
-  mv -f "$new" "$dir/aggz"
+  mv -f "$new" "$dir/agls"
   new=
-  echo "Installed aggz $tag to $dir/aggz"
+  echo "Installed agls $tag to $dir/agls"
 
-  found=$(command -v aggz || true)
+  found=$(command -v agls || true)
   if [ -z "$found" ]; then
     echo "$dir isn't on your PATH. Add it in your shell profile: export PATH=\"$dir:\$PATH\""
-  elif ! [ "$found" -ef "$dir/aggz" ]; then
-    echo "Warning: your PATH finds another aggz first: $found"
+  elif ! [ "$found" -ef "$dir/agls" ]; then
+    echo "Warning: your PATH finds another agls first: $found"
   fi
 }
 

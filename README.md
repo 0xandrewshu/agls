@@ -1,4 +1,4 @@
-# aggz
+# agls
 
 Lists the Claude Code and Codex agents running on this machine and on others over
 SSH (macOS or Linux).
@@ -6,7 +6,7 @@ SSH (macOS or Linux).
 ## Install
 
 While the repo is private, log in once with `gh auth login`. Then this installs
-the latest release to `~/.local/bin/aggz`; run it again to update.
+the latest release to `~/.local/bin/agls`; run it again to update.
 
 ```sh
 echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
@@ -17,8 +17,8 @@ To put it on another Linux machine without giving that machine a GitHub token,
 download here and send it over SSH (use `arm64` for an ARM machine):
 
 ```sh
-gh release download -R 0xandrewshu/agls -p aggz_linux_amd64.tar.gz -O - |
-  ssh HOST 'mkdir -p ~/.local/bin && tar -xzf - -C ~/.local/bin aggz'
+gh release download -R 0xandrewshu/agls -p agls_linux_amd64.tar.gz -O - |
+  ssh HOST 'mkdir -p ~/.local/bin && tar -xzf - -C ~/.local/bin agls'
 ```
 
 [docs/releasing.md](docs/releasing.md) covers options and cutting a release.
@@ -26,18 +26,18 @@ gh release download -R 0xandrewshu/agls -p aggz_linux_amd64.tar.gz -O - |
 ## Use
 
 ```sh
-aggz ls                   # agents on all machines
-aggz ls local             # only on this machine (quicker: nothing over SSH)
-aggz ls buildbox          # only on the machines named
-aggz ls -f '.status == "busy"'   # --filter-jq: only matching agents
-aggz help                 # every command and flag in detail
-aggz jq-recipes           # prints docs/trace-recipes.md, for traces -o
-aggz version              # this version, and whether there is a newer one
-aggz update               # install the latest release, if newer
-aggz sessions             # every transcript, running or ended, by project
-aggz traces [SESSION-ID]  # print a session's transcript file
-aggz traces -H HOST ID    # --host: one on another machine
-aggz traces -o EXPR [ID]  # --trace-output-jq: format it with jq
+agls ls                   # agents on all machines
+agls ls local             # only on this machine (quicker: nothing over SSH)
+agls ls buildbox          # only on the machines named
+agls ls -f '.status == "busy"'   # --filter-jq: only matching agents
+agls help                 # every command and flag in detail
+agls jq-recipes           # prints docs/trace-recipes.md, for traces -o
+agls version              # this version, and whether there is a newer one
+agls update               # install the latest release, if newer
+agls sessions             # every transcript, running or ended, by project
+agls traces [SESSION-ID]  # print a session's transcript file
+agls traces -H HOST ID    # --host: one on another machine
+agls traces -o EXPR [ID]  # --trace-output-jq: format it with jq
 ```
 
 `-a,--all-columns` adds the PID and MEM columns; `-j` prints everything, for scripts.
@@ -50,26 +50,26 @@ the field names under "JSON output", not the column names (the `MACHINE` column 
 default:
 
 ```sh
-aggz ls -f '.host != "local"'            # other machines only
-aggz ls -f '(.model // "") | startswith("claude-")'
+agls ls -f '.host != "local"'            # other machines only
+agls ls -f '(.model // "") | startswith("claude-")'
 ```
 
 `jq` doesn't need to be installed.
 
-Plain `aggz` has no default command: it prints the usage and fails.
+Plain `agls` has no default command: it prints the usage and fails.
 
 `version` and `update` ask GitHub for the latest release, using `$GH_TOKEN`,
 `$GITHUB_TOKEN` or `gh auth token` while the repo is private. `update` runs the
-installer below, built into `aggz`, and replaces the binary you ran. It leaves
+installer below, built into `agls`, and replaces the binary you ran. It leaves
 development builds alone.
 
-`aggz sessions [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]`
+`agls sessions [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]`
 lists every transcript on this machine and others, whether or not its agent still
 runs, grouped by machine and working directory, newest first. Sub-agent
-transcripts are left out. Machines are chosen as for `ls`, and need an `aggz`
-that has `sessions`. `aggz help` shows a loop that exports what it lists.
+transcripts are left out. Machines are chosen as for `ls`, and need an `agls`
+that has `sessions`. `agls help` shows a loop that exports what it lists.
 
-`aggz traces` prints the raw JSONL transcript of a session, running or ended, on
+`agls traces` prints the raw JSONL transcript of a session, running or ended, on
 this machine or, with `-H,--host`, another. Without an ID it picks the agent running in the current
 directory, and lists the IDs if there is more than one. Transcripts hold whole
 conversations, including tool output, so review before sharing.
@@ -79,7 +79,7 @@ once, on the list of all the file's JSON lines (like `jq -s`), and strings it
 outputs are printed as text. [docs/trace-recipes.md](docs/trace-recipes.md) has
 expressions for showing just the conversation, a shortened one, or tool calls.
 
-From a checkout: `go build -o aggz .` and `go test ./...`.
+From a checkout: `go build -o agls .` and `go test ./...`.
 Once per clone, `make tools hooks` turns on the
 [git hooks](utils/git_hooks/README.md).
 
@@ -87,10 +87,10 @@ Requires `ps`, plus `lsof` on macOS. `git` is used for branch names if present.
 
 ## Other machines
 
-`aggz ls [-a,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]`
-lists this machine, runs `aggz` over SSH on each of the others at once, and
+`agls ls [-a,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]`
+lists this machine, runs `agls` over SSH on each of the others at once, and
 merges the results; the `MACHINE` column says where each agent is (`local` is
-this one). Other machines need `aggz` installed (see "Install"). Naming machines
+this one). Other machines need `agls` installed (see "Install"). Naming machines
 asks only those; a name no source knows is used as an SSH destination.
 
 SSH runs non-interactively, so each machine needs key login and, apart from VMs
@@ -106,7 +106,7 @@ Machines come from, in order of precedence (duplicates are asked once):
 3. Rex hosts that have an `ssh://` endpoint
 4. running VMs on each `incus` host in the config file
 
-The config file is optional: `~/.config/aggz/config.json` (or under
+The config file is optional: `~/.config/agls/config.json` (or under
 `$XDG_CONFIG_HOME`). Herdr and Rex are on unless set to `false`.
 
 ```json
@@ -123,10 +123,10 @@ The config file is optional: `~/.config/aggz/config.json` (or under
 }
 ```
 
-For `incus`, `aggz` runs `incus list` on `host`, then reaches each matching VM by
+For `incus`, `agls` runs `incus list` on `host`, then reaches each matching VM by
 jumping through it, as `user`. `identity_file` names a key if SSH needs telling.
 VM host keys are accepted on first sight and kept by VM name in
-`~/.config/aggz/known_hosts`, because rebuilt VMs reuse addresses.
+`~/.config/agls/known_hosts`, because rebuilt VMs reuse addresses.
 
 A machine that fails is reported as a warning and the others are still listed.
 An unreadable config file is also a warning, and no machines are found in it or
@@ -136,7 +136,7 @@ machine should check `hosts[].ok`.
 
 ## JSON output
 
-`aggz ls --json` prints
+`agls ls --json` prints
 `{"generated_at_ms": ..., "hosts": [{"name", "source", "ok", "error"}], "sessions": [...]}`,
 one session per agent process, each with a `host` field. Sessions are grouped by
 machine and sorted by PID, followed by that machine's Codex background sessions.
@@ -161,7 +161,7 @@ command line, such as a `claude -p` prompt. Review before sharing the output.
 ## Where session data comes from
 
 - **Claude Code**: `~/.claude/sessions/<pid>.json` (or under `$CLAUDE_CONFIG_DIR`
-  as set for `aggz`; agents using a different config directory are listed without
+  as set for `agls`; agents using a different config directory are listed without
   session details). The model comes from the session transcript.
 - **Codex**: the `rollout-*.jsonl` session files that processes hold open. Before
   a session's first message there is no file, so no session ID.
@@ -169,7 +169,7 @@ command line, such as a `claude -p` prompt. Review before sharing the output.
     file itself.
   - Newer releases keep sessions in a shared `codex app-server` process, which
     isn't listed as an agent. Nothing records which terminal owns a session, so
-    `aggz` matches them by directory and start time, marks the result
+    `agls` matches them by directory and start time, marks the result
     `"session_match": "inferred"`, and leaves it blank when ambiguous. Sessions
     reopened with `/resume` or the resume picker generally can't be matched
     (`codex resume <id>` can). Switching sessions inside a running terminal can

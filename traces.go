@@ -16,21 +16,21 @@ import (
 	"github.com/itchyny/gojq"
 )
 
-const tracesSyntax = "aggz traces [-H,--host HOST] [-o,--trace-output-jq EXPR] [SESSION-ID]"
+const tracesSyntax = "agls traces [-H,--host HOST] [-o,--trace-output-jq EXPR] [SESSION-ID]"
 
 const tracesUsage = "Usage: " + tracesSyntax + `
 
 Print a session's trace (transcript) file. Without an ID, print that of the
 agent running in the current directory.
 
-  -H, --host             the machine the session is on, as "aggz sessions" names
+  -H, --host             the machine the session is on, as "agls sessions" names
                          it; needs a session ID
   -o, --trace-output-jq  format the trace with a jq expression. Its input is the
                          list of all the file's JSON lines; strings it outputs
                          are printed as text, other values as JSON`
 
 func traces(args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("aggz traces", flag.ContinueOnError)
+	flags := flag.NewFlagSet("agls traces", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, tracesUsage) }
 	expr := flags.String("trace-output-jq", "", "format the trace with a jq expression")
@@ -56,7 +56,7 @@ func traces(args []string, stdout, stderr io.Writer) error {
 	}
 	if *host != localName {
 		if id == "" {
-			return errors.New("--host needs a session ID (see `aggz sessions`)")
+			return errors.New("--host needs a session ID (see `agls sessions`)")
 		}
 		if format == nil {
 			return copyRemoteTrace(*host, id, stdout, stderr)
@@ -108,7 +108,7 @@ func formatTrace(stdout, stderr io.Writer, trace io.Reader, format *gojq.Code) e
 		}
 	}
 	if unreadable > 0 {
-		_, _ = fmt.Fprintf(stderr, "aggz: warning: skipped %d unreadable line(s)\n", unreadable)
+		_, _ = fmt.Fprintf(stderr, "agls: warning: skipped %d unreadable line(s)\n", unreadable)
 	}
 
 	results := format.Run(entries)
@@ -174,7 +174,7 @@ func findTrace(id string) (string, error) {
 		return "", err
 	}
 	for _, w := range warnings {
-		fmt.Fprintln(os.Stderr, "aggz: warning:", w)
+		fmt.Fprintln(os.Stderr, "agls: warning:", w)
 	}
 	var cwd string
 	if id == "" {
@@ -215,7 +215,7 @@ func runningTrace(sessions []Session, id, cwd string) (string, error) {
 	case len(found) == 0 && id != "":
 		return "", fmt.Errorf("no trace file for session %s", id)
 	case len(found) == 0:
-		return "", errors.New("no agent with a trace file is running in this directory; pass a session ID (see `aggz`)")
+		return "", errors.New("no agent with a trace file is running in this directory; pass a session ID (see `agls`)")
 	case len(found) > 1 && id == "":
 		lines := make([]string, len(found))
 		for i, s := range found {

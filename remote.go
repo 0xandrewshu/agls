@@ -21,14 +21,14 @@ import (
 const (
 	parallelHosts = 8
 	maxReply      = 16 << 20
-	// remoteCommand finds aggz where the installer puts it: a non-interactive
+	// remoteCommand finds agls where the installer puts it: a non-interactive
 	// shell often lacks ~/.local/bin on its PATH. It must ask for that machine
 	// only ("local"), or each one would go on to ask others. Releases without
 	// `ls` list locally with `--json`, so the help text picks the form.
-	remoteCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; if aggz --help 2>&1 | grep -q "aggz ls "; then exec aggz ls --json local; else exec aggz --json; fi'`
+	remoteCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; if agls --help 2>&1 | grep -q "agls ls "; then exec agls ls --json local; else exec agls --json; fi'`
 
-	// usage must mention "aggz ls ", which remoteCommand looks for.
-	lsSyntax = "aggz ls [-a,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]"
+	// usage must mention "agls ls ", which remoteCommand looks for.
+	lsSyntax = "agls ls [-a,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]"
 	lsHelp   = "Usage: " + lsSyntax + `
 
 List the agents on this machine and, over SSH, on others. Name machines to ask
@@ -43,13 +43,13 @@ only those; "local" is this one.
 	usage = "Usage: " + lsSyntax + `
        ` + sessionsSyntax + `
        ` + tracesSyntax + `
-       aggz version
-       aggz update
-       aggz jq-recipes
-       aggz help
+       agls version
+       agls update
+       agls jq-recipes
+       agls help
 
 List the Claude Code and Codex agents running on this machine and others.
-"aggz help" describes the flags.`
+"agls help" describes the flags.`
 )
 
 type hostStatus struct {
@@ -161,7 +161,7 @@ func queryHosts[T any](targets []target, ssh sshRunner, from source[T]) ([]hostS
 			}
 			switch {
 			case errors.Is(err, errNotFound):
-				statuses[i].Error = "aggz isn't installed there (see the README, \"Install\")"
+				statuses[i].Error = "agls isn't installed there (see the README, \"Install\")"
 			case err != nil:
 				statuses[i].Error = err.Error()
 			default:
@@ -189,7 +189,7 @@ func gather[T any](names []string, ssh sshRunner, stderr io.Writer, from source[
 	var failed []hostStatus
 	var warnings []string
 	// Asked only about this machine, don't go looking for others: that's what
-	// another aggz does to us over SSH.
+	// another agls does to us over SSH.
 	if len(names) == 0 || slices.ContainsFunc(names, func(n string) bool { return n != localName }) {
 		var configErr error
 		targets, failed, warnings, configErr = remoteTargets(ssh)
@@ -221,13 +221,13 @@ func gather[T any](names []string, ssh sshRunner, stderr io.Writer, from source[
 	items = append(items, remoteItems...)
 
 	for _, w := range warnings {
-		_, _ = fmt.Fprintln(stderr, "aggz: warning:", dash(w))
+		_, _ = fmt.Fprintln(stderr, "agls: warning:", dash(w))
 	}
 	for _, s := range statuses {
 		if s.OK {
 			answered++
 		} else {
-			_, _ = fmt.Fprintf(stderr, "aggz: warning: %s: %s\n", dash(s.Name), dash(s.Error))
+			_, _ = fmt.Fprintf(stderr, "agls: warning: %s: %s\n", dash(s.Name), dash(s.Error))
 		}
 	}
 	return statuses, items, answered
@@ -285,7 +285,7 @@ func selectTargets(targets []target, names []string) []target {
 // ls lists the agents on this machine and others: all of them, or those named.
 // A machine or source that fails is a warning; it errors only if none answered.
 func ls(args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("aggz ls", flag.ContinueOnError)
+	flags := flag.NewFlagSet("agls ls", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	asJSON := boolFlag(flags, "json", "j", jsonHelp)
 	full := boolFlag(flags, "all-columns", "a", fullHelp)

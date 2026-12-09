@@ -56,13 +56,13 @@ func TestSortSessions(t *testing.T) {
 	}
 }
 
-// fakeRemote runs a remote command as another machine would, against an aggz
+// fakeRemote runs a remote command as another machine would, against an agls
 // that prints the given help and otherwise echoes its arguments.
 func fakeRemote(t *testing.T, command, help string) (string, int) {
 	t.Helper()
 	home := t.TempDir()
 	if help != "" {
-		fake := filepath.Join(home, ".local", "bin", "aggz")
+		fake := filepath.Join(home, ".local", "bin", "agls")
 		writeFile(t, fake, "#!/bin/sh\nif [ \"$1\" = --help ]; then cat >&2 <<'END'\n"+help+"\nEND\nelse echo \"$*\"; fi\n")
 		if err := os.Chmod(fake, 0o700); err != nil { //nolint:gosec // G302: the test runs it
 			t.Fatal(err)
@@ -86,8 +86,8 @@ func TestRemoteSessionAndTraceCommands(t *testing.T) {
 	}{
 		{"sessions", sessionsCommand, usage, "sessions --json local", 0},
 		{"traces", trace, usage, "traces abc-1", 0},
-		{"too old for sessions", sessionsCommand, "Usage: aggz [--json]", "too old for sessions", 1},
-		{"too old for traces", trace, "Usage: aggz [--json]", "too old for traces", 1},
+		{"too old for sessions", sessionsCommand, "Usage: agls [--json]", "too old for sessions", 1},
+		{"too old for traces", trace, "Usage: agls [--json]", "too old for traces", 1},
 		{"not installed", sessionsCommand, "", "", 127},
 	} {
 		out, exit := fakeRemote(t, c.command, c.help)

@@ -1,6 +1,6 @@
-# Installing and releasing aggz
+# Installing and releasing agls
 
-aggz ships as GitHub releases on `0xandrewshu/agls`. What users fetch is in
+agls ships as GitHub releases on `0xandrewshu/agls`. What users fetch is in
 `utils/release/external/`, so moving a file there breaks their install command.
 
 | File | Does |
@@ -8,7 +8,7 @@ aggz ships as GitHub releases on `0xandrewshu/agls`. What users fetch is in
 | `bin/release_cli.sh` | cuts a release: tags `main` and pushes the tag |
 | `.github/workflows/release.yml` | on a `vX.Y.Z` tag: tests, builds and publishes |
 | `utils/release/internal/release-build.sh` | builds the archives: linux and darwin, amd64 and arm64 |
-| `utils/release/external/install.sh` | downloads a release, checks its SHA-256 and installs it; also built into `aggz update` |
+| `utils/release/external/install.sh` | downloads a release, checks its SHA-256 and installs it; also built into `agls update` |
 
 ## Install options
 
@@ -21,8 +21,8 @@ token or header.
 Settings go after the pipe:
 
 ```sh
-... | AGGZ_VERSION=v0.1.0 sh                  # a given release, not the latest
-... | AGGZ_INSTALL_DIR="$HOME/bin" sh         # somewhere else
+... | AGLS_VERSION=v0.1.0 sh                  # a given release, not the latest
+... | AGLS_INSTALL_DIR="$HOME/bin" sh         # somewhere else
 ```
 
 ## Cut a release

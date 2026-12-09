@@ -1,4 +1,4 @@
-// Command aggz lists the Claude Code and Codex agents running on this machine
+// Command agls lists the Claude Code and Codex agents running on this machine
 // and on others it reaches over SSH. It runs on macOS or Linux and only reads:
 // ps, lsof, git and the agents' own state directories.
 package main
@@ -76,21 +76,21 @@ func main() {
 		fmt.Fprintln(os.Stderr, usage)
 		return
 	default:
-		// There is no default command. The error goes last, where an older aggz
+		// There is no default command. The error goes last, where an older agls
 		// asking over SSH picks it up. Not exit 127: it reads that as "not
 		// installed".
 		fmt.Fprintln(os.Stderr, usage)
 		if name == "" {
-			fmt.Fprintln(os.Stderr, "\naggz: command not found")
+			fmt.Fprintln(os.Stderr, "\nagls: command not found")
 		} else {
-			fmt.Fprintf(os.Stderr, "\naggz: command not found: %s\n", dash(name))
+			fmt.Fprintf(os.Stderr, "\nagls: command not found: %s\n", dash(name))
 		}
 		os.Exit(2)
 	}
 	switch err := command(os.Args[2:], os.Stdout, os.Stderr); {
 	case errors.Is(err, flag.ErrHelp):
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "aggz:", err)
+		fmt.Fprintln(os.Stderr, "agls:", err)
 		os.Exit(1)
 	}
 }

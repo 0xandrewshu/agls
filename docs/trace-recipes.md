@@ -1,17 +1,17 @@
 # Formatting traces with jq
 
-`aggz traces -o EXPR [SESSION-ID]` runs a jq expression on a session's
+`agls traces -o EXPR [SESSION-ID]` runs a jq expression on a session's
 transcript. The input is a list of every JSON line in the file, unchanged, so
 these depend on how Claude Code and Codex write transcripts. Those are internal
 formats and can change between releases. Each expression below works on both.
 
-Get a session ID from `aggz sessions`; add `-H HOST` for one on another machine.
-Without an ID, `aggz traces` picks the agent running in the current directory.
+Get a session ID from `agls sessions`; add `-H HOST` for one on another machine.
+Without an ID, `agls traces` picks the agent running in the current directory.
 
 To use an expression, save it to a file and pass its contents:
 
 ```sh
-aggz traces -o "$(cat chat.jq)" SESSION-ID
+agls traces -o "$(cat chat.jq)" SESSION-ID
 ```
 
 ## Only user and agent messages

@@ -29,9 +29,9 @@ formatters:
     - gofumpt
     - goimports
   settings:
-    # The module is named `aggz`, with no dot, so gofumpt would take its imports for standard
+    # The module is named `agls`, with no dot, so gofumpt would take its imports for standard
     # library ones unless it's told the module path.
     gofumpt:
-      module-path: aggz
+      module-path: agls
     goimports:
-      local-prefixes: [aggz]
+      local-prefixes: [agls]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cuts an aggz release: tags the tip of origin/main and pushes the tag once you confirm, which starts
+# Cuts an agls release: tags the tip of origin/main and pushes the tag once you confirm, which starts
 # release.yml. It returns then; with --wait it watches release.yml build and publish the release.
 # See docs/releasing.md.
 #

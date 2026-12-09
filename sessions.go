@@ -39,10 +39,10 @@ const (
 	// headBytes bounds the search for a transcript's working directory.
 	headBytes = 4 << 20
 	// sessionsCommand asks another machine for its own transcripts only.
-	sessionsCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v aggz >/dev/null || exit 127; ` +
-		`aggz --help 2>&1 | grep -q "aggz sessions " || { echo "aggz there is too old for sessions; update it" >&2; exit 1; }; ` +
-		`exec aggz sessions --json local'`
-	sessionsSyntax = "aggz sessions [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]"
+	sessionsCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v agls >/dev/null || exit 127; ` +
+		`agls --help 2>&1 | grep -q "agls sessions " || { echo "agls there is too old for sessions; update it" >&2; exit 1; }; ` +
+		`exec agls sessions --json local'`
+	sessionsSyntax = "agls sessions [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]"
 	sessionsHelp   = "Usage: " + sessionsSyntax + `
 
 List every transcript on this machine and others, whether or not its agent is
@@ -50,7 +50,7 @@ still running. Name machines to ask only those; "local" is this one.
 
   -j, --json          print JSON
   -f, --filter-jq     keep only the sessions for which this jq expression is true,
-                      such as '.project_name == "aggz"' (field names as in --json)
+                      such as '.project_name == "agls"' (field names as in --json)
   -t, --timeout       longest to wait for each machine (default 20s)`
 )
 
@@ -133,9 +133,9 @@ func boolRank(b bool) int {
 	return 0
 }
 
-// listSessions is `aggz sessions`.
+// listSessions is `agls sessions`.
 func listSessions(args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("aggz sessions", flag.ContinueOnError)
+	flags := flag.NewFlagSet("agls sessions", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	asJSON := boolFlag(flags, "json", "j", jsonHelp)
 	expr := filterFlag(flags)

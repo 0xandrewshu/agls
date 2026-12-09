@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pre-commit checks for aggz: the sub-second ones, scoped to the STAGED files. Slower checks
+# Pre-commit checks for agls: the sub-second ones, scoped to the STAGED files. Slower checks
 # (lint, vet, tests) run in utils/git_hooks/pre-push.
 #
 # Install once per clone: `make tools hooks`.

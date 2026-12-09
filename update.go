@@ -111,16 +111,16 @@ func versionStatus(latest, current string) string {
 	case !known:
 		return "This is a development build. The latest release is " + latest + "."
 	case yes:
-		return "A new version is available: " + latest + ". Run `aggz update` to install it."
+		return "A new version is available: " + latest + ". Run `agls update` to install it."
 	}
 	return "No new version: " + latest + " is the latest release."
 }
 
 // noArgs parses a command that takes nothing but --help.
 func noArgs(name, help string, args []string, stderr io.Writer) error {
-	flags := flag.NewFlagSet("aggz "+name, flag.ContinueOnError)
+	flags := flag.NewFlagSet("agls "+name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.Usage = func() { _, _ = fmt.Fprintf(stderr, "Usage: aggz %s\n\n%s\n", name, help) }
+	flags.Usage = func() { _, _ = fmt.Fprintf(stderr, "Usage: agls %s\n\n%s\n", name, help) }
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -136,12 +136,12 @@ func versionCommand(args []string, stdout, stderr io.Writer) error {
 	if err := noArgs("version", "Print the version and whether there is a newer release.", args, stderr); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(stdout, "aggz", version); err != nil {
+	if _, err := fmt.Fprintln(stdout, "agls", version); err != nil {
 		return err
 	}
 	latest, err := latestRelease()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "aggz: warning: couldn't check for a new version:", dash(err.Error()))
+		_, _ = fmt.Fprintln(stderr, "agls: warning: couldn't check for a new version:", dash(err.Error()))
 		return nil
 	}
 	_, err = fmt.Fprintln(stdout, versionStatus(latest, version))
@@ -150,7 +150,7 @@ func versionCommand(args []string, stdout, stderr io.Writer) error {
 
 // update replaces this binary with the latest release, if that is newer.
 func update(args []string, stdout, stderr io.Writer) error {
-	if err := noArgs("update", "Install the latest release over this aggz, if it is newer.", args, stderr); err != nil {
+	if err := noArgs("update", "Install the latest release over this agls, if it is newer.", args, stderr); err != nil {
 		return err
 	}
 	if _, ok := parseVersion(version); !ok {
@@ -161,7 +161,7 @@ func update(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("checking for a new version: %w", err)
 	}
 	if yes, _ := newer(latest, version); !yes {
-		_, err := fmt.Fprintf(stdout, "aggz %s is up to date.\n", version)
+		_, err := fmt.Fprintf(stdout, "agls %s is up to date.\n", version)
 		return err
 	}
 	exe, err := os.Executable()
@@ -171,13 +171,13 @@ func update(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// The installer always writes a file called aggz.
-	if filepath.Base(exe) != "aggz" {
-		return fmt.Errorf("can't update %s: the file isn't called aggz", exe)
+	// The installer always writes a file called agls.
+	if filepath.Base(exe) != "agls" {
+		return fmt.Errorf("can't update %s: the file isn't called agls", exe)
 	}
 	cmd := exec.Command("sh", "-s")
 	cmd.Stdin = strings.NewReader(installScript)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.Env = append(os.Environ(), "AGGZ_VERSION="+latest, "AGGZ_INSTALL_DIR="+filepath.Dir(exe))
+	cmd.Env = append(os.Environ(), "AGLS_VERSION="+latest, "AGLS_INSTALL_DIR="+filepath.Dir(exe))
 	return cmd.Run()
 }
