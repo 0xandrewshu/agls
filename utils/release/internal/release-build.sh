@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds agls for every platform it's released on, as <out-dir>/agls_<os>_<arch>.tar.gz plus
-# checksums.txt (SHA-256). Runs in release.yml, or on a developer machine to try a build.
+# checksums.txt (SHA-256), each archive holding agls, LICENSE and NOTICE. Runs in release.yml, or on a developer machine to try a build.
 # utils/release/external/install.sh downloads by these names.
 #
 # Usage: utils/release/internal/release-build.sh <version> <out-dir>
@@ -24,7 +24,8 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath \
     -ldflags "-s -w -X main.version=$version" -o "$work/agls" .
   archive=agls_${target/\//_}.tar.gz
-  tar -czf "$out/$archive" -C "$work" agls
+  cp LICENSE NOTICE "$work/"
+  tar -czf "$out/$archive" -C "$work" agls LICENSE NOTICE
   archives+=("$archive")
 done
 

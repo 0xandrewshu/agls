@@ -6,11 +6,15 @@
 # It never touches your working tree, branches or local tags, so it runs from any checkout. Needs
 # `gh`, logged in.
 #
-# Usage: bin/release_cli.sh [--wait] [vX.Y.Z]     (asks for the version if you leave it out)
+# Usage: bin/release_cli.sh [--wait] [vX.Y.Z | vX.Y.Z-rc.N]   (asks for the version if you leave it out)
+#
+# A -rc.N tag publishes a prerelease. In the private repository (it has utils/public/PRIVATE), only
+# those can be tagged: a plain version is made in the public repository, from a copy of a prerelease.
 set -euo pipefail
 
-# As release.yml checks it: no -rc or other suffix.
+# As release.yml checks it: vX.Y.Z, or vX.Y.Z-rc.N for a prerelease.
 VERSION_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+RC_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
 
 die() {
   echo "release: $*" >&2
@@ -36,7 +40,7 @@ release_run() {
 }
 
 usage() {
-  echo "usage: bin/release_cli.sh [--wait] [vX.Y.Z]" >&2
+  echo "usage: bin/release_cli.sh [--wait] [vX.Y.Z | vX.Y.Z-rc.N]" >&2
   exit 2
 }
 
@@ -72,11 +76,18 @@ main() {
     version=${version:-$suggested}
   fi
   version=v${version#v}
-  [[ $version =~ $VERSION_PATTERN ]] || die "$version isn't vX.Y.Z, such as $suggested"
-  if [[ -n $latest ]] &&
-    [[ $version == "$latest" || $(printf '%s\n' "$latest" "$version" | highest) != "$version" ]]; then
-    die "$version isn't higher than $latest"
+  [[ $version =~ $VERSION_PATTERN || $version =~ $RC_PATTERN ]] || die "$version isn't vX.Y.Z or vX.Y.Z-rc.N, such as $suggested"
+  # A prerelease is compared by the version it leads up to.
+  local base=${version%%-rc.*}
+  if [[ $version == "$base" && -e utils/public/PRIVATE ]]; then
+    die "this is the private repository: tag $base-rc.1 here, and make $base in the public one"
   fi
+  if [[ -n $latest ]] &&
+    [[ $base == "$latest" || $(printf '%s\n' "$latest" "$base" | highest) != "$base" ]]; then
+    die "$base isn't higher than $latest"
+  fi
+  [[ -z $(git ls-remote --tags --refs origin "refs/tags/$version") ]] || die "$version already exists"
+
 
   echo
   if [[ -n $latest ]]; then

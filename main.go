@@ -1,6 +1,7 @@
 // Command agls lists the Claude Code and Codex agents running on this machine
-// and on others it reaches over SSH. It runs on macOS or Linux and only reads:
-// ps, lsof, git and the agents' own state directories.
+// and on others it reaches over SSH. It runs on macOS or Linux. Listing and
+// tracing only read: ps, lsof, git, ssh to the other machines and the agents'
+// own state directories. Only `update` writes, by replacing the agls binary.
 package main
 
 import (
@@ -17,8 +18,7 @@ import (
 	"time"
 )
 
-// Session is one running agent process. Field names follow `abtop --json` where
-// both tools report the same thing. Unknown values are omitted.
+// Session is one running agent process. Unknown values are omitted.
 type Session struct {
 	Host        string  `json:"host,omitempty"` // the machine, set by listAgents
 	AgentCLI    string  `json:"agent_cli"`

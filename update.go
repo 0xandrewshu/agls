@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	repo         = "0xandrewshu/agls"
+	defaultRepo  = "0xandrewshu/agls"
 	checkTimeout = 10 * time.Second
 )
 
@@ -57,29 +57,37 @@ func newer(latest, current string) (yes, known bool) {
 	return slices.Compare(l, c) > 0, true
 }
 
-// githubToken finds a token as install.sh does: the repo is private.
-func githubToken(ctx context.Context) string {
-	if t := envOr("GH_TOKEN", os.Getenv("GITHUB_TOKEN")); t != "" {
-		return t
-	}
-	out, err := exec.CommandContext(ctx, "gh", "auth", "token").Output()
-	if err != nil {
+// githubToken returns $GH_TOKEN or $GITHUB_TOKEN, as install.sh does. Without one the request
+// is anonymous, which is enough for a public repository.
+func githubToken() string {
+	return envOr("GH_TOKEN", os.Getenv("GITHUB_TOKEN"))
+}
+
+// githubAPI is where the token may go. GITHUB_API_URL can name any address, so a token is only
+// sent to GitHub itself, as install.sh does.
+const githubAPI = "https://api.github.com"
+
+// tokenFor returns the token to send to the API at base: the real one for GitHub, none for an
+// address someone put in the environment.
+func tokenFor(base, token string) string {
+	if base != githubAPI {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return token
 }
 
 // latestRelease asks GitHub for the newest release's tag.
 func latestRelease() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
-	url := envOr("GITHUB_API_URL", "https://api.github.com") + "/repos/" + repo + "/releases/latest"
+	base := envOr("GITHUB_API_URL", githubAPI)
+	url := base + "/repos/" + envOr("AGLS_REPO", defaultRepo) + "/releases/latest"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if token := githubToken(ctx); token != "" {
+	if token := tokenFor(base, githubToken()); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := http.DefaultClient.Do(req) //nolint:gosec // G704: GitHub, or the user's own override as in install.sh
@@ -88,7 +96,7 @@ func latestRelease() (string, error) {
 	}
 	defer res.Body.Close() //nolint:errcheck // read-only response
 	if res.StatusCode == http.StatusNotFound {
-		return "", errors.New("GitHub says not found; the repo is private, so run `gh auth login` or set GH_TOKEN")
+		return "", errors.New("GitHub says not found: there is no release yet, or the repository is private and needs GH_TOKEN")
 	}
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("GitHub answered %s", res.Status)

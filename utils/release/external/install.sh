@@ -1,19 +1,21 @@
 #!/bin/sh
 # Install agls from its GitHub releases into ~/.local/bin, or update it there.
 #
-#   echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
-#     https://raw.githubusercontent.com/0xandrewshu/agls/main/utils/release/external/install.sh | sh
+#   curl -fsSL https://github.com/0xandrewshu/agls/releases/latest/download/install.sh | sh
 #
-# While the repo is private, downloads need a token that can read it: $GH_TOKEN, else $GITHUB_TOKEN,
-# else `gh auth token`. Other settings, all optional (put them after the pipe: `| AGLS_VERSION=… sh`):
+# No login or token is needed. Settings, all optional (put them after the pipe: `| AGLS_VERSION=… sh`):
 #   AGLS_VERSION       the release to install, such as v0.1.0 (default: the latest)
 #   AGLS_INSTALL_DIR   where to put agls (default: ~/.local/bin)
+#   AGLS_REPO          OWNER/NAME of another repository to install from (default: 0xandrewshu/agls)
+#   GH_TOKEN, GITHUB_TOKEN   a token for GitHub's rate limit, or to read a private repository. It is
+#                            sent only to https://api.github.com, never to another address.
 #
 # See docs/releasing.md.
 set -eu
 
-REPO=0xandrewshu/agls
-API="${GITHUB_API_URL:-https://api.github.com}/repos/$REPO/releases"
+REPO=${AGLS_REPO:-0xandrewshu/agls}
+API_BASE=${GITHUB_API_URL:-https://api.github.com}
+API="$API_BASE/repos/$REPO/releases"
 
 die() {
   echo "install agls: $*" >&2
@@ -24,12 +26,13 @@ die() {
 # the header when GitHub redirects a download to its storage host.
 fetch() {
   auth=
-  [ -z "$token" ] || auth="header = \"Authorization: Bearer $token\""
+  # GITHUB_API_URL can point anywhere, so the token only goes to GitHub itself.
+  [ -z "$token" ] || [ "$API_BASE" != https://api.github.com ] || auth="header = \"Authorization: Bearer $token\""
   printf '%s\n' "$auth" | curl -fsSL --retry 3 -K - -H "Accept: $1" -o "$3" "$2"
 }
 
-# asset <name>: download a release asset to $tmp/<name>. Private assets are only served by ID, so
-# this finds the ID in the release's JSON: an asset's "url" comes just before its "name".
+# asset <name>: download a release asset to $tmp/<name>. Assets are fetched by ID, which works for
+# a private repository too, so this finds the ID in the release's JSON: an asset's "url" comes just before its "name".
 asset() {
   id=$(tr ',{}' '[\n*]' <"$tmp/release.json" | awk -v want="$1" '
     /^ *"url": *"[^"]*\/releases\/assets\/[0-9]+"/ { id = $0; sub(/" *$/, "", id); sub(/.*\//, "", id) }
@@ -57,9 +60,17 @@ main() {
   esac
 
   token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
-  if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
-    token=$(gh auth token 2>/dev/null </dev/null) || token=
-  fi
+  # These go into a URL path, so they have to look like what they should be.
+  case "$REPO" in
+    */*/* | */ | /* | *..* | *[!A-Za-z0-9._/-]* | '') die "AGLS_REPO must look like OWNER/NAME, not '$REPO'" ;;
+    */*) ;;
+    *) die "AGLS_REPO must look like OWNER/NAME, not '$REPO'" ;;
+  esac
+  case "${AGLS_VERSION:-}" in
+    '' | v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*)
+      case "${AGLS_VERSION:-}" in *..* | *[!A-Za-z0-9.-]*) die "AGLS_VERSION must look like v1.2.3, not '$AGLS_VERSION'" ;; esac ;;
+    *) die "AGLS_VERSION must look like v1.2.3, not '$AGLS_VERSION'" ;;
+  esac
 
   tmp=$(mktemp -d)
   new=
@@ -69,7 +80,7 @@ main() {
   release=latest
   [ -z "${AGLS_VERSION:-}" ] || release="tags/v${AGLS_VERSION#v}"
   fetch application/vnd.github+json "$API/$release" "$tmp/release.json" ||
-    die "can't read release ${AGLS_VERSION:-latest} of $REPO. A 404 means there's no such release, or no token that can read the private repo: run 'gh auth login', or set GH_TOKEN"
+    die "can't read release ${AGLS_VERSION:-latest} of $REPO. A 404 means there's no such release, or the repository is private and needs a token that can read it in GH_TOKEN"
   tag=$(tr ',{}' '[\n*]' <"$tmp/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
   [ -n "$tag" ] || die "can't find the version in GitHub's answer"
 

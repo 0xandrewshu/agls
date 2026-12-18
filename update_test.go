@@ -18,3 +18,17 @@ func TestVersionStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenFor(t *testing.T) {
+	for _, c := range []struct{ base, want string }{
+		{"https://api.github.com", "secret"},
+		{"http://127.0.0.1:8080", ""},
+		{"https://api.github.com.evil.example", ""},
+		{"https://api.github.com/", ""},
+		{"", ""},
+	} {
+		if got := tokenFor(c.base, "secret"); got != c.want {
+			t.Errorf("tokenFor(%q) = %q, want %q", c.base, got, c.want)
+		}
+	}
+}
