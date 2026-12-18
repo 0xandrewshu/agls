@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/itchyny/gojq"
@@ -150,28 +152,75 @@ func traces(args []string, stdout, stderr io.Writer) error {
 	return formatTrace(stdout, stderr, f, format)
 }
 
-// evalTrace runs the expression once over all of a trace's entries, so it can
-// relate one line to another, such as the replies between two prompts. Each
-// result goes to emit. It returns how many lines weren't JSON.
-func evalTrace(trace io.Reader, format *gojq.Code, emit func(any) error) (unreadable int, err error) {
-	entries := []any{}
-	lines := bufio.NewReader(trace)
-	for {
-		line, readErr := lines.ReadBytes('\n')
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return unreadable, readErr
-		}
+// parseBatchBytes is how much of a trace one goroutine parses at a time: enough
+// to outweigh starting it, yet small enough to spread a trace over the cores.
+const parseBatchBytes = 256 << 10
+
+// entryBatch is a run of consecutive lines and, once parsed, their JSON values.
+type entryBatch struct {
+	lines      [][]byte
+	entries    []any
+	unreadable int
+}
+
+func (b *entryBatch) parse() {
+	for _, line := range b.lines {
 		var entry any
 		switch {
 		case len(bytes.TrimSpace(line)) == 0:
 		case json.Unmarshal(line, &entry) == nil:
-			entries = append(entries, entry)
-		case readErr == nil: // an unfinished last line is still being written
-			unreadable++
+			b.entries = append(b.entries, entry)
+		case line[len(line)-1] == '\n': // an unfinished last line is still being written
+			b.unreadable++
 		}
-		if readErr != nil {
-			break
+	}
+	b.lines = nil // the text is no longer needed, and traces can be large
+}
+
+// parseEntries parses a trace's lines on all cores, as that is most of the work
+// of formatting one, and returns them in order. unreadable counts the lines that
+// weren't JSON.
+func parseEntries(trace io.Reader) (entries []any, unreadable int, err error) {
+	var batches []*entryBatch
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	lines := bufio.NewReader(trace)
+	for err == nil {
+		batch := &entryBatch{}
+		for size := 0; size < parseBatchBytes && err == nil; {
+			var line []byte
+			line, err = lines.ReadBytes('\n')
+			batch.lines = append(batch.lines, line)
+			size += len(line)
 		}
+		batches = append(batches, batch)
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			batch.parse()
+		}()
+	}
+	wg.Wait()
+	entries = []any{}
+	for _, b := range batches {
+		entries = append(entries, b.entries...)
+		unreadable += b.unreadable
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return entries, unreadable, err
+}
+
+// evalTrace runs the expression once over all of a trace's entries, so it can
+// relate one line to another, such as the replies between two prompts. Each
+// result goes to emit. It returns how many lines weren't JSON.
+func evalTrace(trace io.Reader, format *gojq.Code, emit func(any) error) (unreadable int, err error) {
+	entries, unreadable, err := parseEntries(trace)
+	if err != nil {
+		return unreadable, err
 	}
 
 	results := format.Run(entries)

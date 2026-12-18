@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,10 +12,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const commandTimeout = 5 * time.Second
+const (
+	commandTimeout = 5 * time.Second
+	// parallelGit bounds how many git commands run at once.
+	parallelGit = 8
+)
 
 type proc struct {
 	PID, PPID  int
@@ -40,14 +46,19 @@ func commandOutput(name string, args ...string) ([]byte, error) {
 }
 
 // listProcs runs ps twice: both the argument list and the executable path can
-// contain spaces, so each must be the last column of its own call.
+// contain spaces, so each must be the last column of its own call. The calls
+// run at the same time, as they take most of the time a listing needs.
 func listProcs() (map[int]proc, error) {
+	var comms []byte
+	var commsErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		comms, commsErr = commandOutput("ps", "-axww", "-o", "pid=,comm=")
+	}()
 	table, err := commandOutput("ps", "-axww", "-o", "pid=,ppid=,tty=,%cpu=,rss=,etime=,command=")
-	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
-	}
-	comms, err := commandOutput("ps", "-axww", "-o", "pid=,comm=")
-	if err != nil {
+	<-done
+	if err = cmp.Or(err, commsErr); err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
 	procs := parsePS(string(table))
@@ -295,6 +306,28 @@ func parseLsof(out string) map[int]processFiles {
 		}
 	}
 	return files
+}
+
+// addProjects fills in the project name and git branch of each session that has
+// a working directory, running git for several at a time.
+func addProjects(sessions []Session) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, parallelGit)
+	for i := range sessions {
+		s := &sessions[i]
+		if s.CWD == "" {
+			continue
+		}
+		s.ProjectName = filepath.Base(s.CWD)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			s.GitBranch = gitBranch(s.CWD)
+		}()
+	}
+	wg.Wait()
 }
 
 func gitBranch(dir string) string {

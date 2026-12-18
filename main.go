@@ -152,12 +152,7 @@ func collect(now time.Time) ([]Session, []string, error) {
 		sessions = append(sessions, s)
 	}
 	sessions = addCodexServerSessions(sessions, hosts, threads)
-	for i := range sessions {
-		if s := &sessions[i]; s.CWD != "" {
-			s.ProjectName = filepath.Base(s.CWD)
-			s.GitBranch = gitBranch(s.CWD)
-		}
-	}
+	addProjects(sessions)
 	return sessions, warnings, nil
 }
 

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestTraceOnDisk(t *testing.T) {
@@ -249,5 +251,38 @@ func TestFormatTraceOutput(t *testing.T) {
 	err = formatTrace(&out, &warnings, strings.NewReader(`{"s":"a\u001b[2Jb\n\tc"}`+"\nnot json\n"), code)
 	if want := "a?[2Jb\n\tc\n{\"n\":1}\n"; err != nil || out.String() != want || !strings.Contains(warnings.String(), "1 unreadable") {
 		t.Errorf("got %q, %q, %v; want %q", out.String(), warnings.String(), err, want)
+	}
+}
+
+// A trace is parsed in batches at the same time, which must not reorder its
+// entries or lose count of the bad lines.
+func TestParseEntries(t *testing.T) {
+	const count = 5000
+	padding := strings.Repeat("x", 4*parseBatchBytes/count)
+	var trace strings.Builder
+	for i := range count {
+		_, _ = fmt.Fprintf(&trace, "{\"i\":%d,\"s\":%q}\n", i, padding)
+		if i%1000 == 0 {
+			trace.WriteString("not json\n\n")
+		}
+	}
+	trace.WriteString(`{"i":`) // still being written, so not counted as bad
+
+	entries, unreadable, err := parseEntries(strings.NewReader(trace.String()))
+	if err != nil || unreadable != 5 || len(entries) != count {
+		t.Fatalf("got %d entries, %d unreadable, %v; want %d, 5, nil", len(entries), unreadable, err, count)
+	}
+	for i, e := range entries {
+		if got := e.(map[string]any)["i"]; got != float64(i) {
+			t.Fatalf("entry %d is %v", i, got)
+		}
+	}
+
+	if entries, unreadable, err = parseEntries(strings.NewReader("")); entries == nil || len(entries) != 0 || unreadable != 0 || err != nil {
+		t.Errorf("empty trace: got %v, %d, %v", entries, unreadable, err)
+	}
+	broken := errors.New("broken")
+	if _, _, err = parseEntries(io.MultiReader(strings.NewReader("{}\n"), iotest.ErrReader(broken))); !errors.Is(err, broken) {
+		t.Errorf("read error: got %v", err)
 	}
 }
