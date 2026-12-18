@@ -38,8 +38,10 @@ agls sessions -a          # --all-hosts: on the other machines too
 agls traces [SESSION-ID]  # print a session's transcript file
 agls traces -a ID         # --all-hosts: find it on any machine
 agls traces -H HOST ID    # --host: one on the machine named
-agls traces -k KEY [ID]   # --jq-output-filter-key: format it, e.g. user
+agls traces -k KEY [ID]   # --jq-output-filter-key: format it, e.g. user,format_shell
 agls traces -o EXPR [ID]  # --trace-output-jq: format it with your own jq
+agls live-traces          # JSON of each running agent's last 10 turns
+agls live-traces -a       # --all-hosts: agents on the other machines too
 ```
 
 `-l,--all-columns` adds the PID and MEM columns; `-j` prints everything, for scripts.
@@ -77,10 +79,16 @@ SSH destination. Without an ID it picks the agent running in the current
 directory, and lists the IDs if there is more than one. Transcripts hold whole
 conversations, including tool output, so review before sharing.
 
-`-k,--jq-output-filter-key KEY` formats the transcript with a ready-made filter
-instead, such as `user` or `tool_calls`. `agls jq` lists the
-keys; its `-d,--describe KEY` explains one, and `-v,--verbose` all of them
-([docs/trace-recipes.md](docs/trace-recipes.md)).
+`-k,--jq-output-filter-key KEY[,ADDON...]` formats the transcript with a
+ready-made filter instead. A base filter, such as `user` or `tool_calls`, prints
+JSON lines. Addons after it keep only some turns or make it readable text:
+
+```sh
+agls traces -k full_agents,last_10,format_shell SESSION-ID
+```
+
+`agls jq` lists the keys; its `-d,--describe KEY` explains one, and
+`-v,--verbose` all of them ([docs/trace-recipes.md](docs/trace-recipes.md)).
 
 `-o,--trace-output-jq EXPR` formats it with your own jq expression, which runs
 once, on the list of all the file's JSON lines (like `jq -s`). Strings it outputs
@@ -90,6 +98,16 @@ are printed as text. To start from a ready-made filter, save its script with
 ```sh
 agls jq -o user > my-filter.jq
 agls traces -o "$(cat my-filter.jq)" SESSION-ID
+```
+
+`agls live-traces` prints one JSON document with what each running agent on this
+machine has been doing, idle ones included: by default, the prompts and replies of
+the last 10 turns. `-a,--all-hosts` adds the other machines, and session IDs limit
+it to those. `-f` picks agents as for `agls agents`; `-k` and `-o` choose what to
+show, as for `agls traces`. `agls help` describes the document.
+
+```sh
+agls live-traces -f '.status == "busy"' -k short_agents,last_10
 ```
 
 From a checkout: `go build -o agls .` and `go test ./...`.

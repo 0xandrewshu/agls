@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -72,29 +73,115 @@ func TestTraceRecipes(t *testing.T) {
 `
 	joined := long[:150] + "\n" + long[150:]
 	want := map[string]string{
-		"user":        "hi\n---\nmore\n---\n",
-		"full_agents": "user: hi\n\nagent: " + long[:150] + "\n\nagent: " + long[150:] + "\n\nuser: more\n\n",
+		"user": `{"role":"user","text":"hi","turn":1}` + "\n" + `{"role":"user","text":"more","turn":2}` + "\n",
+		"full_agents": `{"role":"user","text":"hi","turn":1}` + "\n" +
+			`{"role":"agent","text":"` + long[:150] + `","turn":1}` + "\n" +
+			`{"role":"agent","text":"` + long[150:] + `","turn":1}` + "\n" +
+			`{"role":"user","text":"more","turn":2}` + "\n",
 		// The two replies are joined with a newline before being cut.
-		"short_agents": "user: hi\nagent: " + joined[:100] + "\n  [...]\n  " + joined[len(joined)-100:] + "\n\nuser: more\n\n",
-		"tool_calls":   `Bash {"command":"ls"}` + "\n",
+		"short_agents": `{"role":"user","text":"hi","turn":1}` + "\n" +
+			`{"role":"agent","text":"` + joined[:100] + `\n  [...]\n  ` + strings.ReplaceAll(joined[len(joined)-100:], "\n", `\n`) + `","turn":1}` + "\n" +
+			`{"role":"user","text":"more","turn":2}` + "\n",
+		"tool_calls":               `{"input":{"command":"ls"},"name":"Bash","role":"tool","turn":1}` + "\n",
+		"user,format_text":         "user: hi\n\nuser: more\n\n",
+		"tool_calls,format_text":   `tool: Bash {"command":"ls"}` + "\n",
+		"user,format_shell":        "\x1b[97;48;5;237m\x1b[K\x1b[1;32muser:\x1b[22;97m hi\x1b[0m\n\n\x1b[97;48;5;237m\x1b[K\x1b[1;32muser:\x1b[22;97m more\x1b[0m\n\n",
+		"tool_calls,format_shell":  "\x1b[1;33mtool:\x1b[0m " + `Bash {"command":"ls"}` + "\n",
+		"user,last_10,format_text": "user: hi\n\nuser: more\n\n",
 	}
 	recipes := parseRecipes(traceRecipes)
-	if headings := strings.Count(traceRecipes, "\n## "); len(recipes) != len(want) || headings != len(want) {
-		t.Fatalf("%d recipes from %d headings, want %d", len(recipes), headings, len(want))
+	if headings := strings.Count(traceRecipes, "\n## "); len(recipes) != headings {
+		t.Fatalf("%d recipes from %d headings", len(recipes), headings)
+	}
+	for _, r := range recipes {
+		if !r.addon && want[r.key] == "" {
+			t.Errorf("base filter %s isn't tested", r.key)
+		}
 	}
 	for name, trace := range map[string]string{"claude": claude, "codex": codex} {
-		for _, r := range recipes {
-			code, err := compileJQ(r.script)
-			if err != nil {
-				t.Fatalf("%s: %v", r.key, err)
+		for chain, expected := range want {
+			if got := runChain(t, recipes, chain, trace); got != expected {
+				t.Errorf("%s, %s:\n%q\nwant\n%q", name, chain, got, expected)
 			}
-			var out, warnings strings.Builder
-			if err := formatTrace(&out, &warnings, strings.NewReader(trace), code); err != nil {
-				t.Fatalf("%s, %s: %v", name, r.key, err)
-			}
-			if out.String() != want[r.key] || warnings.Len() > 0 {
-				t.Errorf("%s, %s:\n%q\nwant\n%q\nwarnings: %s", name, r.key, out.String(), want[r.key], &warnings)
-			}
+		}
+	}
+}
+
+func runChain(t *testing.T, recipes []recipe, chain, trace string) string {
+	t.Helper()
+	script, err := chainScript(recipes, chain)
+	if err != nil {
+		t.Fatalf("%s: %v", chain, err)
+	}
+	code, err := compileJQ(script)
+	if err != nil {
+		t.Fatalf("%s: %v", chain, err)
+	}
+	var out, warnings strings.Builder
+	if err := formatTrace(&out, &warnings, strings.NewReader(trace), code); err != nil || warnings.Len() > 0 {
+		t.Fatalf("%s: %v, warnings: %s", chain, err, &warnings)
+	}
+	return out.String()
+}
+
+// A turn is a prompt and all that follows it, however many records that is.
+func TestTurnAddons(t *testing.T) {
+	var trace strings.Builder
+	for i := 1; i <= 12; i++ {
+		_, _ = fmt.Fprintf(&trace, `{"type":"user","origin":{"kind":"human"},"message":{"content":"p%d"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"a%d"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"b%d"}]}}
+`, i, i, i)
+	}
+	recipes := parseRecipes(traceRecipes)
+	for chain, want := range map[string]struct {
+		first, last string
+		records     int
+	}{
+		"full_agents,first_10":         {`"p1"`, `"b10"`, 30},
+		"full_agents,last_10":          {`"p3"`, `"b12"`, 30},
+		"full_agents,last_10,first_10": {`"p3"`, `"b12"`, 30},
+		"user,last_10":                 {`"p3"`, `"p12"`, 10},
+	} {
+		lines := strings.Split(strings.TrimSpace(runChain(t, recipes, chain, trace.String())), "\n")
+		if len(lines) != want.records || !strings.Contains(lines[0], want.first) || !strings.Contains(lines[len(lines)-1], want.last) {
+			t.Errorf("%s: %d records, %s ... %s", chain, len(lines), lines[0], lines[len(lines)-1])
+		}
+	}
+}
+
+// Text from a conversation must not reach the terminal as escape sequences, in
+// any format, even the colors that format_shell itself may use.
+func TestConversationCantSendEscapes(t *testing.T) {
+	trace := `{"type":"user","origin":{"kind":"human"},"message":{"content":"a\u001b[31mb\u001b]0;t\u0007c\u009b2Jd"}}`
+	recipes := parseRecipes(traceRecipes)
+	for chain, want := range map[string]string{
+		"user":              `"a\u001b[31mb\u001b]0;t\u0007c\u009b2Jd"`,
+		"user,format_text":  "a?[31mb?]0;t?c?2Jd",
+		"user,format_shell": "a?[31mb?]0;t?c?2Jd",
+	} {
+		if got := runChain(t, recipes, chain, trace); !strings.Contains(got, want) {
+			t.Errorf("%s: %q lacks %q", chain, got, want)
+		}
+	}
+	if got := printable("\x1b[1;31mred\x1b[0m\x1b[K \x1b[2K\x1b[2J\x1b]0;t\a"); got != "\x1b[1;31mred\x1b[0m\x1b[K ?[2K?[2J?]0;t?" {
+		t.Errorf("printable: %q", got)
+	}
+}
+
+func TestChainErrors(t *testing.T) {
+	recipes := parseRecipes(traceRecipes)
+	for chain, want := range map[string]string{
+		"last_10":                   "is an addon",
+		"user,tool_calls":           "is a base filter",
+		"user,format_text,last_10":  "must come last",
+		"user,":                     "no filter",
+		"user,nope":                 "no filter",
+		"user,format_text,nope":     "must come last",
+		"user,format_shell,last_10": "must come last",
+	} {
+		if script, err := chainScript(recipes, chain); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q; script %q", chain, err, want, script)
 		}
 	}
 }
@@ -109,9 +196,11 @@ func TestJQRecipesOutput(t *testing.T) {
 		args         []string
 		want, absent string
 	}{
-		{nil, "user ", "def text"},
+		{nil, "addon  last_10 ", "def text"},
 		{[]string{"--output-as-jq", "user"}, "def text", "```"},
-		{[]string{"--describe", "user"}, "## \"user\" - ", "tool_calls"},
+		{[]string{"--describe", "user"}, "## \"user\" - ", "\"tool_calls\""},
+		{[]string{"-d", "tool_calls"}, "```jq", "# Addons"},
+		{[]string{"-o", "user,last_10"}, "IN($keep[])", "```"},
 		{[]string{"-v"}, "## \"tool_calls\" - ", "KEY  "},
 	} {
 		out, err := run(c.args...)

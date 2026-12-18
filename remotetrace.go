@@ -47,23 +47,32 @@ func hostOf(id string, sessions []SavedSession) (string, error) {
 	return "", fmt.Errorf("several machines have session %s; pick one with --host: %s", id, dash(strings.Join(hosts, ", ")))
 }
 
-// copyRemoteTrace streams a transcript from another machine. Transcripts can be
-// large, so there is no overall deadline: SSH gives up if the machine goes quiet.
+// connectTimeout is how long to wait for SSH to connect before a copy.
+const connectTimeout = 10 * time.Second
+
+// copyRemoteTrace streams a transcript from the machine with the given name.
 func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
+	if _, err := remoteTraceCommand(id); err != nil {
+		return err // before looking for the machine
+	}
+	targets, _, _, configErr := remoteTargets(newSSHRunner(2 * connectTimeout))
+	if configErr != nil {
+		_, _ = fmt.Fprintln(stderr, "agls: warning: config ignored:", dash(configErr.Error()))
+	}
+	return fetchTrace(selectTargets(targets, []string{host})[0], id, stdout)
+}
+
+// fetchTrace streams a transcript from another machine. Transcripts can be
+// large, so there is no overall deadline: SSH gives up if the machine goes quiet.
+func fetchTrace(t target, id string, stdout io.Writer) error {
 	command, err := remoteTraceCommand(id)
 	if err != nil {
 		return err
 	}
-	const connect = 10 * time.Second
-	targets, _, _, configErr := remoteTargets(newSSHRunner(2 * connect))
-	if configErr != nil {
-		_, _ = fmt.Fprintln(stderr, "agls: warning: config ignored:", dash(configErr.Error()))
-	}
-	t := selectTargets(targets, []string{host})[0]
 	if !safeDest(t.Dest) {
 		return errors.New("bad SSH destination")
 	}
-	args := append([]string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, sshArgs(t, command, connect)...)
+	args := append([]string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, sshArgs(t, command, connectTimeout)...)
 	cmd := exec.Command("ssh", args...) //nolint:gosec // G204: no local shell; destination and ID checked above
 	problem := &cappedBuffer{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, problem
@@ -71,12 +80,12 @@ func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 127 {
-			return fmt.Errorf("%s: agls isn't installed there", dash(host))
+			return fmt.Errorf("%s: agls isn't installed there", dash(t.Name))
 		}
 		if line := lastLine(problem.String()); line != "" {
-			return fmt.Errorf("%s: %s", dash(host), dash(strings.TrimPrefix(line, "agls: ")))
+			return fmt.Errorf("%s: %s", dash(t.Name), dash(strings.TrimPrefix(line, "agls: ")))
 		}
-		return fmt.Errorf("%s: %w", dash(host), err)
+		return fmt.Errorf("%s: %w", dash(t.Name), err)
 	}
 	return nil
 }

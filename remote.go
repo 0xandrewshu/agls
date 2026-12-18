@@ -58,6 +58,9 @@ Usage:
       print a session's transcript, with -a from whichever machine has it; without
       an ID, that of the agent running in the current directory
 
+  ` + liveSyntax + `
+      print what each running agent did in its last 10 turns, as one JSON document
+
 Other:
   agls version   print this version and whether there is a newer one
   agls update    install the latest release, if newer

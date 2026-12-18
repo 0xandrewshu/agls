@@ -10,13 +10,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/itchyny/gojq"
 )
 
-const tracesSyntax = "agls traces [-a,--all-hosts | -H,--host HOST] [-k,--jq-output-filter-key KEY | -o,--trace-output-jq EXPR] [SESSION-ID]"
+const (
+	formatSyntax = "[-k,--jq-output-filter-key KEY[,ADDON...] | -o,--trace-output-jq EXPR]"
+	tracesSyntax = "agls traces [-a,--all-hosts | -H,--host HOST] " + formatSyntax + " [SESSION-ID]"
+)
 
 const tracesUsage = "Usage: " + tracesSyntax + `
 
@@ -30,21 +34,58 @@ agent running in the current directory.
       the machine the session is on, as "agls sessions -a" names it; needs a
       session ID
   -k, --jq-output-filter-key
-      format the trace with a ready-made filter, such as user;
-      "agls jq" lists the keys
+      format the trace with a ready-made filter, then any addons, such as
+      full_agents,last_10,format_shell; "agls jq" lists the keys
   -o, --trace-output-jq
       format the trace with your own jq expression. Its input is the list of all
       the file's JSON lines; strings it outputs are printed as text, other values
       as JSON`
 
-func traces(args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("agls traces", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, tracesUsage) }
+// traceFormat holds the flags that choose what to show of a transcript.
+type traceFormat struct {
+	flags     *flag.FlagSet
+	key, expr *string
+}
+
+func traceFormatFlags(flags *flag.FlagSet) traceFormat {
 	expr := flags.String("trace-output-jq", "", "format the trace with a jq expression")
 	flags.StringVar(expr, "o", "", "short for --trace-output-jq")
 	key := flags.String("jq-output-filter-key", "", "format the trace with a ready-made filter")
 	flags.StringVar(key, "k", "", "short for --jq-output-filter-key")
+	return traceFormat{flags: flags, key: key, expr: expr}
+}
+
+// compile returns the expression the parsed flags ask for, or else the fallback
+// chain of filter keys. It returns nil if there is neither.
+func (f traceFormat) compile(fallback string) (*gojq.Code, error) {
+	// Visit sees only the flags given, so `-k ""` is an unknown key rather than
+	// no flag at all.
+	keyGiven := false
+	f.flags.Visit(func(g *flag.Flag) { keyGiven = keyGiven || g.Name == "k" || g.Name == "jq-output-filter-key" })
+	script, chain := *f.expr, fallback
+	if keyGiven {
+		if script != "" {
+			return nil, errors.New("use --jq-output-filter-key or --trace-output-jq, not both")
+		}
+		chain = *f.key
+	}
+	if keyGiven || script == "" && fallback != "" {
+		var err error
+		if script, err = chainScript(parseRecipes(traceRecipes), chain); err != nil {
+			return nil, err
+		}
+	}
+	if script == "" {
+		return nil, nil
+	}
+	return compileJQ(script)
+}
+
+func traces(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("agls traces", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, tracesUsage) }
+	output := traceFormatFlags(flags)
 	host := flags.String("host", localName, "the machine the session is on")
 	flags.StringVar(host, "H", localName, "short for --host")
 	allHosts := allHostsFlag(flags)
@@ -55,25 +96,9 @@ func traces(args []string, stdout, stderr io.Writer) error {
 	if len(ids) > 1 {
 		return errors.New("traces takes at most one session ID")
 	}
-	// Visit sees only the flags given, so `-k ""` is an unknown key rather than
-	// no flag at all.
-	keyGiven := false
-	flags.Visit(func(f *flag.Flag) { keyGiven = keyGiven || f.Name == "k" || f.Name == "jq-output-filter-key" })
-	if keyGiven {
-		if *expr != "" {
-			return errors.New("use --jq-output-filter-key or --trace-output-jq, not both")
-		}
-		r, err := findRecipe(parseRecipes(traceRecipes), *key)
-		if err != nil {
-			return err
-		}
-		*expr = r.script
-	}
-	var format *gojq.Code
-	if *expr != "" {
-		if format, err = compileJQ(*expr); err != nil {
-			return err
-		}
+	format, err := output.compile("")
+	if err != nil {
+		return err
 	}
 	var id string
 	if len(ids) == 1 {
@@ -125,16 +150,16 @@ func traces(args []string, stdout, stderr io.Writer) error {
 	return formatTrace(stdout, stderr, f, format)
 }
 
-// formatTrace runs the expression once over all of a trace's entries, so it can
-// relate one line to another, such as the replies between two prompts.
-func formatTrace(stdout, stderr io.Writer, trace io.Reader, format *gojq.Code) error {
+// evalTrace runs the expression once over all of a trace's entries, so it can
+// relate one line to another, such as the replies between two prompts. Each
+// result goes to emit. It returns how many lines weren't JSON.
+func evalTrace(trace io.Reader, format *gojq.Code, emit func(any) error) (unreadable int, err error) {
 	entries := []any{}
-	unreadable := 0
 	lines := bufio.NewReader(trace)
 	for {
 		line, readErr := lines.ReadBytes('\n')
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return readErr
+			return unreadable, readErr
 		}
 		var entry any
 		switch {
@@ -148,23 +173,29 @@ func formatTrace(stdout, stderr io.Writer, trace io.Reader, format *gojq.Code) e
 			break
 		}
 	}
-	if unreadable > 0 {
-		_, _ = fmt.Fprintf(stderr, "agls: warning: skipped %d unreadable line(s)\n", unreadable)
-	}
 
 	results := format.Run(entries)
 	for {
 		v, more := results.Next()
 		if !more {
-			return nil
+			return unreadable, nil
 		}
 		if err, failed := v.(error); failed {
 			var halt *gojq.HaltError
 			if errors.As(err, &halt) && halt.Value() == nil {
-				return nil
+				return unreadable, nil
 			}
-			return fmt.Errorf("jq: %w", err)
+			return unreadable, fmt.Errorf("jq: %w", err)
 		}
+		if err := emit(v); err != nil {
+			return unreadable, err
+		}
+	}
+}
+
+// formatTrace prints the expression's results: strings as text, others as JSON.
+func formatTrace(stdout, stderr io.Writer, trace io.Reader, format *gojq.Code) error {
+	unreadable, err := evalTrace(trace, format, func(v any) error {
 		text, isText := v.(string)
 		if isText {
 			text = printable(text)
@@ -173,23 +204,59 @@ func formatTrace(stdout, stderr io.Writer, trace io.Reader, format *gojq.Code) e
 			if err != nil {
 				return err
 			}
-			text = string(data)
+			text = escapeC1(string(data))
 		}
-		if _, err := fmt.Fprintln(stdout, text); err != nil {
-			return err
+		_, err := fmt.Fprintln(stdout, text)
+		return err
+	})
+	if unreadable > 0 {
+		_, _ = fmt.Fprintf(stderr, "agls: warning: skipped %d unreadable line(s)\n", unreadable)
+	}
+	return err
+}
+
+// harmlessCodes matches the only escape sequences let through to the terminal:
+// colors and text styles, and filling the rest of the line with the background.
+var harmlessCodes = regexp.MustCompile(`\x1b\[(?:[0-9;]*m|K)`)
+
+// printable replaces control characters other than newline and tab, so text from
+// a conversation or a tool can't move the cursor, set the window title and so
+// on. An expression can still use harmlessCodes, as format_shell does.
+func printable(s string) string {
+	var out strings.Builder
+	for {
+		code := harmlessCodes.FindStringIndex(s)
+		if code == nil {
+			out.WriteString(replaceControls(s))
+			return out.String()
 		}
+		out.WriteString(replaceControls(s[:code[0]]))
+		out.WriteString(s[code[0]:code[1]])
+		s = s[code[1]:]
 	}
 }
 
-// printable replaces control characters other than newline and tab, so text from
-// a conversation or a tool can't send escape sequences to the terminal.
-func printable(s string) string {
+func replaceControls(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && (r < 0x20 || (r >= 0x7f && r < 0xa0)) {
 			return '?'
 		}
 		return r
 	}, s)
+}
+
+// escapeC1 escapes the control characters that JSON allows unescaped but some
+// terminals act on. In JSON they can occur only inside strings.
+func escapeC1(s string) string {
+	var out strings.Builder
+	for _, r := range s {
+		if r >= 0x7f && r < 0xa0 {
+			_, _ = fmt.Fprintf(&out, `\u%04x`, r)
+		} else {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
 }
 
 // findTrace looks on disk first, which also finds sessions that have ended, and

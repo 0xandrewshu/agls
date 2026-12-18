@@ -3,45 +3,63 @@
 `agls traces -o EXPR [SESSION-ID]` runs a jq expression on a session's
 transcript. The input is a list of every JSON line in the file, unchanged, so
 these depend on how Claude Code and Codex write transcripts. Those are internal
-formats and can change between releases. Each expression below works on both.
+formats and can change between releases. Each base filter below works on both.
 
 Get a session ID from `agls sessions`; add `-a` to look on other
 machines too, or `-H HOST` for one you name.
 Without an ID, `agls traces` picks the agent running in the current directory.
 
-To use one of these, give its key to `agls traces -k`:
+To use these, give `agls traces -k` one base filter, then any addons, separated by
+commas. They apply from left to right, and a `format_` addon goes last:
 
 ```sh
-agls traces -k user SESSION-ID
+agls traces -k full_agents SESSION-ID
+agls traces -k full_agents,last_10,format_shell SESSION-ID
 ```
 
-To change one, save its jq script, edit the file and pass its contents to `-o`.
-Keep the double quotes, or the shell splits the script into words:
+`agls jq` lists the keys. To change a filter or a chain of them, save its jq
+script, edit the file and pass its contents to `-o`. Keep the double quotes, or
+the shell splits the script into words:
 
 ```sh
-agls jq -o user > my-filter.jq
+agls jq -o full_agents,last_10 > my-filter.jq
 agls traces -o "$(cat my-filter.jq)" SESSION-ID
 ```
 
-`agls jq` lists the keys.
+# Base filters
+
+Each picks what to show from a transcript and outputs JSON lines (JSONL), one
+record per message or tool call:
+
+```json
+{"turn": 1, "role": "user", "text": "List the files"}
+{"turn": 1, "role": "tool", "name": "Bash", "input": {"command": "ls"}}
+{"turn": 1, "role": "agent", "text": "There are three."}
+```
+
+A turn is a user prompt and everything up to the next one. Anything before the
+first prompt is turn 0.
 
 ## "user" - Only the user's prompts
 
-What the user typed, each followed by a `---` line. Includes prompts queued
-while the agent was working. Leaves out images, and slash commands that Claude
-Code ran itself, such as `/clear`.
+What the user typed, including prompts queued while the agent was working. Leaves
+out images, and slash commands that Claude Code ran itself, such as `/clear`.
 
 ```jq
 def text: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
-
-.[]
-| if .isSidechain or .isMeta then empty
-  elif .type == "user" and .origin.kind? == "human" then .message.content
+def said:
+  if .isSidechain or .isMeta then empty
+  elif .type == "user" and .origin.kind? == "human" then {role: "user", text: (.message.content | text)}
   elif .type == "attachment" and .attachment.type? == "queued_command" and .attachment.origin.kind? == "human"
-    then .attachment.prompt
-  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then .payload.item.content
+    then {role: "user", text: (.attachment.prompt | text)}
+  elif .type == "assistant" then {role: "agent", text: (.message.content | map(select(.type == "text")) | text)}
+  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then {role: "user", text: (.payload.item.content | text)}
+  elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {role: "agent", text: (.payload.item.content | text)}
   else empty end
-| text | select(. != "") | "\(.)\n---"
+  | select(.text != "");
+def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 else . end; {turn: .} + $r);
+
+number(.[] | said) | select(.role == "user")
 ```
 
 ## "full_agents" - The user's prompts and the agent's full replies
@@ -53,56 +71,119 @@ inserted as if from the user.
 def text: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
 def said:
   if .isSidechain or .isMeta then empty
-  elif .type == "user" and .origin.kind? == "human" then {who: "user", text: (.message.content | text)}
+  elif .type == "user" and .origin.kind? == "human" then {role: "user", text: (.message.content | text)}
   elif .type == "attachment" and .attachment.type? == "queued_command" and .attachment.origin.kind? == "human"
-    then {who: "user", text: (.attachment.prompt | text)}
-  elif .type == "assistant" then {who: "agent", text: (.message.content | map(select(.type == "text")) | text)}
-  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then {who: "user", text: (.payload.item.content | text)}
-  elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {who: "agent", text: (.payload.item.content | text)}
+    then {role: "user", text: (.attachment.prompt | text)}
+  elif .type == "assistant" then {role: "agent", text: (.message.content | map(select(.type == "text")) | text)}
+  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then {role: "user", text: (.payload.item.content | text)}
+  elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {role: "agent", text: (.payload.item.content | text)}
   else empty end
   | select(.text != "");
+def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 else . end; {turn: .} + $r);
 
-.[] | said | "\(.who): \(.text)\n"
+number(.[] | said)
 ```
 
 ## "short_agents" - The user's prompts, with the agent's replies shortened
 
-Everything the agent said between two user messages is joined, then cut to its
+Everything the agent said in a turn is joined into one record, then cut to its
 first and last 100 characters.
 
 ```jq
 def text: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
 def said:
   if .isSidechain or .isMeta then empty
-  elif .type == "user" and .origin.kind? == "human" then {who: "user", text: (.message.content | text)}
+  elif .type == "user" and .origin.kind? == "human" then {role: "user", text: (.message.content | text)}
   elif .type == "attachment" and .attachment.type? == "queued_command" and .attachment.origin.kind? == "human"
-    then {who: "user", text: (.attachment.prompt | text)}
-  elif .type == "assistant" then {who: "agent", text: (.message.content | map(select(.type == "text")) | text)}
-  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then {who: "user", text: (.payload.item.content | text)}
-  elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {who: "agent", text: (.payload.item.content | text)}
+    then {role: "user", text: (.attachment.prompt | text)}
+  elif .type == "assistant" then {role: "agent", text: (.message.content | map(select(.type == "text")) | text)}
+  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then {role: "user", text: (.payload.item.content | text)}
+  elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {role: "agent", text: (.payload.item.content | text)}
   else empty end
   | select(.text != "");
+def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 else . end; {turn: .} + $r);
 def short: if length <= 200 then . else "\(.[:100])\n  [...]\n  \(.[-100:])" end;
 
-reduce (.[] | said) as $m ([];
-  if $m.who == "user" then . + [{user: $m.text, agent: []}]
-  elif length == 0 then [{agent: [$m.text]}]
-  else .[-1].agent += [$m.text] end)
-| .[]
-| (if .user then "user: \(.user)" else empty end),
-  (if .agent == [] then empty else "agent: \(.agent | join("\n") | short)" end),
-  ""
+[number(.[] | said)] | group_by(.turn)[]
+| (.[] | select(.role == "user")),
+  (map(select(.role == "agent")) | select(. != [])
+   | {turn: .[0].turn, role: "agent", text: (map(.text) | join("\n") | short)})
 ```
 
 ## "tool_calls" - Only the agent's tool calls
 
-One line per call: the tool and its input. Results aren't shown.
+One record per call: the tool and its input. Results aren't shown.
 
 ```jq
-.[]
-| if .type == "assistant" then
-    .message.content[] | select(.type == "tool_use") | "\(.name) \(.input | tojson)"
-  elif .type == "response_item" and (.payload.type == "function_call" or .payload.type == "custom_tool_call") then
-    .payload | "\(.name) \(.input // .arguments | tojson)"
+def text: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
+def said:
+  if .isSidechain or .isMeta then empty
+  elif .type == "user" and .origin.kind? == "human" then {role: "user", text: (.message.content | text)}
+  elif .type == "attachment" and .attachment.type? == "queued_command" and .attachment.origin.kind? == "human"
+    then {role: "user", text: (.attachment.prompt | text)}
+  elif .type == "assistant" then {role: "agent", text: (.message.content | map(select(.type == "text")) | text)}
+  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then {role: "user", text: (.payload.item.content | text)}
+  elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {role: "agent", text: (.payload.item.content | text)}
   else empty end
+  | select(.text != "");
+def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 else . end; {turn: .} + $r);
+def call:
+  if .type == "assistant" then
+    .message.content[] | select(.type == "tool_use") | {role: "tool", name, input}
+  elif .type == "response_item" and (.payload.type == "function_call" or .payload.type == "custom_tool_call") then
+    .payload | {role: "tool", name, input: (.input // .arguments)}
+  else empty end;
+
+number(.[] | said, call) | select(.role == "tool")
+```
+
+# Addons
+
+Each takes the list of a base filter's records. `first_10` and `last_10` output
+records again, so others can follow them; `format_` addons output text.
+
+## "first_10" - Only the first 10 turns
+
+Counts only turns the base filter has a record for.
+
+```jq
+([.[].turn] | unique | .[:10]) as $keep | .[] | select(.turn | IN($keep[]))
+```
+
+## "last_10" - Only the last 10 turns
+
+Counts only turns the base filter has a record for.
+
+```jq
+([.[].turn] | unique | .[-10:]) as $keep | .[] | select(.turn | IN($keep[]))
+```
+
+## "format_text" - Plain text, for reading or saving to a file
+
+Each record as `user:`, `agent:` or `tool:` and its text. Control characters in
+the conversation become `?`.
+
+```jq
+def clean: explode | map(if (. < 32 and . != 9 and . != 10) or (. >= 127 and . < 160) then 63 else . end) | implode;
+def content: if .role == "tool" then "\(.name) \(.input | if type == "string" then . else tojson end)" else .text end | clean;
+
+.[] | "\(.role): \(content)" + (if .role == "tool" then "" else "\n" end)
+```
+
+## "format_shell" - Text for the terminal, with colors
+
+Like `format_text`, with colored labels and the user's prompts on a dark grey
+background. The grey is filled in before each line's text, because filling after
+it can erase the last character of a line as wide as the terminal.
+
+```jq
+def clean: explode | map(if (. < 32 and . != 9 and . != 10) or (. >= 127 and . < 160) then 63 else . end) | implode;
+def content: if .role == "tool" then "\(.name) \(.input | if type == "string" then . else tojson end)" else .text end | clean;
+def color(codes): "\u001b[\(codes)m";
+def grey: split("\n") | map(color("97;48;5;237") + "\u001b[K" + . + color("0")) | join("\n");
+
+.[]
+| if .role == "user" then color("1;32") + "user:" + color("22;97") + " \(content)" | grey + "\n"
+  elif .role == "tool" then color("1;33") + "tool:" + color("0") + " \(content)"
+  else color("1;36") + "\(.role):" + color("0") + " \(content)\n" end
 ```

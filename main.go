@@ -65,7 +65,7 @@ func main() {
 		name = os.Args[1]
 	}
 	commands := map[string]func([]string, io.Writer, io.Writer) error{
-		"agents": listAgents, "sessions": listSessions, "traces": traces,
+		"agents": listAgents, "sessions": listSessions, "traces": traces, "live-traces": liveTraces,
 		"version": versionCommand, "update": update,
 		"help": help, "jq": jqRecipes,
 	}

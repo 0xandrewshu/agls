@@ -11,6 +11,7 @@ Usage:
   ` + agentsSyntax + `
   ` + sessionsSyntax + `
   ` + tracesSyntax + `
+  ` + liveSyntax + `
 
 Other:
   agls version
@@ -91,9 +92,12 @@ agls traces [SESSION-ID]
       Needs a session ID. -k and -o still run here, so the other machine needs
       only "traces".
 
-  -k, --jq-output-filter-key KEY
-      Format the transcript with a ready-made filter. "agls jq" lists the keys:
+  -k, --jq-output-filter-key KEY[,ADDON...]
+      Format the transcript with a ready-made filter, which prints JSON lines, then
+      any addons, from left to right. Addons pick turns or make it readable text.
+      "agls jq" lists the keys:
         agls traces -k user SESSION-ID
+        agls traces -k full_agents,last_10,format_shell SESSION-ID
 
   -o, --trace-output-jq EXPR
       Format the transcript with your own jq expression. It runs once, on the
@@ -104,14 +108,38 @@ agls traces [SESSION-ID]
       Keep the double quotes, or the shell splits the script into words. Not with
       -k.
 
+agls live-traces [SESSION-ID...]
+
+  Prints one JSON document with what each running agent on this machine has been
+  doing, idle ones included. Name sessions to include only those. By default,
+  shows the user's prompts and the agent's replies in the last 10 turns, as
+  "-k ` + liveFilter + `" does:
+    {"generated_at_ms", "hosts": [{"name", "source", "ok", "error"}],
+     "sessions": [{"host", "agent_cli", "session_id", "session_match", "name",
+                   "status", "model", "pid", "elapsed_secs", "cwd",
+                   "project_name", "git_branch", "transcript_path", "error",
+                   "trace": [...]}]}
+
+  "trace" lists what the filter outputs. An agent whose transcript can't be read
+  is still listed, with an "error"; the exit status is non-zero if that is all of
+  them. The document holds conversations, so review it before sharing.
+
+  -a, -f, -t work as for agents, and -k, -o as for traces:
+    agls live-traces -a -k short_agents,last_10
+    agls live-traces -f '.status == "busy"'
+  With -a, each remote transcript is copied here whole and then filtered, so the
+  other machines need only "traces".
+
 agls jq
 
   Lists the ready-made filters for "traces -k", with a key and a description for
-  each: only the user's prompts, the conversation, a shortened conversation, and
-  tool calls. Give at most one of these flags:
+  each. Base filters pick what to show: the user's prompts, the conversation, a
+  shortened conversation, or tool calls. Addons follow one, to keep only some
+  turns or to format the result. Give at most one of these flags:
 
-  -o, --output-as-jq KEY
-      Print only that filter's jq script, such as to change it for "traces -o".
+  -o, --output-as-jq KEY[,ADDON...]
+      Print only the jq script, with any addons joined to it, such as to change it
+      for "traces -o".
 
   -d, --describe KEY
       Print that filter's full description and script.
