@@ -81,7 +81,8 @@ conversations, including tool output, so review before sharing.
 
 `-k,--jq-output-filter-key KEY[,ADDON...]` formats the transcript with a
 ready-made filter instead. A base filter, such as `user` or `tool_calls`, prints
-JSON lines. Addons after it keep only some turns or make it readable text:
+JSON lines. Addons after it keep only some turns (`first_N` or `last_N`, with N
+from 1 to 100) or make it readable text:
 
 ```sh
 agls traces -k full_agents,last_10,format_shell SESSION-ID
@@ -109,6 +110,11 @@ show, as for `agls traces`. `agls help` describes the document.
 ```sh
 agls live-traces -f '.status == "busy"' -k short_agents,last_10
 ```
+
+To get a summary, prompt an agent with:
+
+> Run `agls live-traces -k full_agents,last_5` to summarize what we've been
+> working on.
 
 From a checkout: `go build -o agls .` and `go test ./...`.
 Once per clone, `make tools hooks` turns on the

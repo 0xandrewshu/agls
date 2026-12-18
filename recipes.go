@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 )
@@ -43,6 +44,26 @@ type recipe struct {
 // can follow it.
 func (r recipe) formats() bool { return strings.HasPrefix(r.key, "format_") }
 
+// needsCount reports whether the key still has an N where a number goes.
+func (r recipe) needsCount() bool { return strings.HasSuffix(r.key, "_N") }
+
+// withCount fills in the number of a key such as "last_10".
+func (r recipe) withCount(count string) (recipe, error) {
+	n, err := strconv.Atoi(count)
+	// Comparing the text too rejects other spellings, such as "+5" and "05".
+	if err != nil || n < 1 || n > maxCount || strconv.Itoa(n) != count {
+		return recipe{}, r.countError()
+	}
+	r.script = strings.Replace(r.script, exampleCount, count+" as $n\n", 1)
+	r.section = strings.Replace(r.section, exampleCount, count+" as $n\n", 1)
+	r.key = strings.TrimSuffix(r.key, "N") + count
+	return r, nil
+}
+
+func (r recipe) countError() error {
+	return fmt.Errorf("%s needs a whole number from 1 to %d for N, such as %s10", r.key, maxCount, strings.TrimSuffix(r.key, "N"))
+}
+
 func (r recipe) kind() string {
 	if r.addon {
 		return "addon"
@@ -50,9 +71,14 @@ func (r recipe) kind() string {
 	return "base"
 }
 
-var recipeHeading = regexp.MustCompile(`(?m)^## "([a-z0-9_]+)" - (.+)$`)
+var recipeHeading = regexp.MustCompile(`(?m)^## "([a-zA-Z_]+)" - (.+)$`)
 
-const addonsHeading = "\n# Addons\n"
+const (
+	addonsHeading = "\n# Addons\n"
+	// exampleCount is where a `_N` recipe's script in the doc holds its number.
+	exampleCount = "10 as $n\n"
+	maxCount     = 100
+)
 
 // parseRecipes splits the doc at its recipe headings.
 func parseRecipes(doc string) []recipe {
@@ -77,11 +103,16 @@ func parseRecipes(doc string) []recipe {
 	return recipes
 }
 
+// findRecipe returns the recipe with the key. For one that takes a number, the
+// key is either "last_N" itself or has the number filled in.
 func findRecipe(recipes []recipe, key string) (recipe, error) {
 	keys := make([]string, len(recipes))
 	for i, r := range recipes {
 		if r.key == key {
 			return r, nil
+		}
+		if count, ok := strings.CutPrefix(key, strings.TrimSuffix(r.key, "N")); ok && r.needsCount() {
+			return r.withCount(count)
 		}
 		keys[i] = r.key
 	}
@@ -98,6 +129,8 @@ func chainScript(recipes []recipe, chain string) (string, error) {
 		switch {
 		case err != nil:
 			return "", err
+		case r.needsCount():
+			return "", r.countError()
 		case i == 0 && r.addon:
 			return "", fmt.Errorf("%s is an addon; put a base filter before it, such as full_agents,%s", key, key)
 		case i > 0 && !r.addon:

@@ -142,6 +142,11 @@ func TestTurnAddons(t *testing.T) {
 		"full_agents,last_10":          {`"p3"`, `"b12"`, 30},
 		"full_agents,last_10,first_10": {`"p3"`, `"b12"`, 30},
 		"user,last_10":                 {`"p3"`, `"p12"`, 10},
+		"user,last_1":                  {`"p12"`, `"p12"`, 1},
+		"full_agents,first_3":          {`"p1"`, `"b3"`, 9},
+		"user,first_100":               {`"p1"`, `"p12"`, 12},
+		"user,last_100":                {`"p1"`, `"p12"`, 12},
+		"user,last_5,first_2":          {`"p8"`, `"p9"`, 2},
 	} {
 		lines := strings.Split(strings.TrimSpace(runChain(t, recipes, chain, trace.String())), "\n")
 		if len(lines) != want.records || !strings.Contains(lines[0], want.first) || !strings.Contains(lines[len(lines)-1], want.last) {
@@ -171,6 +176,13 @@ func TestConversationCantSendEscapes(t *testing.T) {
 
 func TestChainErrors(t *testing.T) {
 	recipes := parseRecipes(traceRecipes)
+	for _, count := range []string{"N", "0", "101", "", "-1", "+5", "05", "5.0", "abc", "99999999999999999999"} {
+		for _, name := range []string{"first_", "last_"} {
+			if _, err := chainScript(recipes, "user,"+name+count); err == nil || !strings.Contains(err.Error(), "from 1 to 100") {
+				t.Errorf("%s%s: %v", name, count, err)
+			}
+		}
+	}
 	for chain, want := range map[string]string{
 		"last_10":                   "is an addon",
 		"user,tool_calls":           "is a base filter",
@@ -196,11 +208,13 @@ func TestJQRecipesOutput(t *testing.T) {
 		args         []string
 		want, absent string
 	}{
-		{nil, "addon  last_10 ", "def text"},
+		{nil, "addon  last_N ", "def text"},
 		{[]string{"--output-as-jq", "user"}, "def text", "```"},
 		{[]string{"--describe", "user"}, "## \"user\" - ", "\"tool_calls\""},
 		{[]string{"-d", "tool_calls"}, "```jq", "# Addons"},
-		{[]string{"-o", "user,last_10"}, "IN($keep[])", "```"},
+		{[]string{"-o", "user,last_7"}, "\n| 7 as $n\n", "```"},
+		{[]string{"-d", "last_7"}, "\n7 as $n\n", "10 as $n"},
+		{[]string{"-d", "last_N"}, "## \"last_N\" - ", "first_N"},
 		{[]string{"-v"}, "## \"tool_calls\" - ", "KEY  "},
 	} {
 		out, err := run(c.args...)

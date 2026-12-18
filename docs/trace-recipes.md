@@ -139,23 +139,27 @@ number(.[] | said, call) | select(.role == "tool")
 
 # Addons
 
-Each takes the list of a base filter's records. `first_10` and `last_10` output
+Each takes the list of a base filter's records. `first_N` and `last_N` output
 records again, so others can follow them; `format_` addons output text.
 
-## "first_10" - Only the first 10 turns
+## "first_N" - Only the first N turns, such as first_10
 
-Counts only turns the base filter has a record for.
+N is a whole number from 1 to 100, which starts the script. Counts only turns the
+base filter has a record for.
 
 ```jq
-([.[].turn] | unique | .[:10]) as $keep | .[] | select(.turn | IN($keep[]))
+10 as $n
+| ([.[].turn] | unique | .[:$n]) as $keep | .[] | select(.turn | IN($keep[]))
 ```
 
-## "last_10" - Only the last 10 turns
+## "last_N" - Only the last N turns, such as last_10
 
-Counts only turns the base filter has a record for.
+N is a whole number from 1 to 100, which starts the script. Counts only turns the
+base filter has a record for.
 
 ```jq
-([.[].turn] | unique | .[-10:]) as $keep | .[] | select(.turn | IN($keep[]))
+10 as $n
+| ([.[].turn] | unique | .[-$n:]) as $keep | .[] | select(.turn | IN($keep[]))
 ```
 
 ## "format_text" - Plain text, for reading or saving to a file

@@ -44,6 +44,10 @@ List the agents running on this machine.
                       such as '.status == "busy"' (field names as in --json)
   -t, --timeout       with -a, longest to wait for each machine (default 20s)`
 
+	// helpTip ends both help texts.
+	helpTip = "Tip: prompt an agent with\n" +
+		"  Run `agls live-traces -k full_agents,last_5` to summarize what we've been working on."
+
 	usage = `List the Claude Code and Codex agents running on this machine and others, and
 print their transcripts.
 
@@ -65,7 +69,9 @@ Other:
   agls version   print this version and whether there is a newer one
   agls update    install the latest release, if newer
   agls jq        list ready-made filters for "agls traces -k"
-  agls help      describe every command and flag`
+  agls help      describe every command and flag
+
+` + helpTip
 )
 
 type hostStatus struct {

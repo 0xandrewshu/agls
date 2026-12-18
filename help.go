@@ -95,6 +95,7 @@ agls traces [SESSION-ID]
   -k, --jq-output-filter-key KEY[,ADDON...]
       Format the transcript with a ready-made filter, which prints JSON lines, then
       any addons, from left to right. Addons pick turns or make it readable text.
+      In first_N and last_N, N is a number from 1 to 100.
       "agls jq" lists the keys:
         agls traces -k user SESSION-ID
         agls traces -k full_agents,last_10,format_shell SESSION-ID
@@ -154,6 +155,8 @@ agls update
   Installs the latest release over this agls, if it is newer.
 
 jq itself doesn't need to be installed for -f, -k or -o.
+
+` + helpTip + `
 `
 
 func help(args []string, stdout, stderr io.Writer) error {
