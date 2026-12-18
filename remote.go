@@ -21,35 +21,48 @@ import (
 const (
 	parallelHosts = 8
 	maxReply      = 16 << 20
+	// defaultTimeout is how long to wait for each machine's listing.
+	defaultTimeout = 20 * time.Second
 	// remoteCommand finds agls where the installer puts it: a non-interactive
 	// shell often lacks ~/.local/bin on its PATH. It must ask for that machine
-	// only ("local"), or each one would go on to ask others. Releases without
-	// `ls` list locally with `--json`, so the help text picks the form.
-	remoteCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; if agls --help 2>&1 | grep -q "agls ls "; then exec agls ls --json local; else exec agls --json; fi'`
+	// only, or each one would go on to ask others. Releases without --all-hosts
+	// call it `ls` and ask everyone unless told "local", or have only `--json`,
+	// so the help text picks the form.
+	remoteCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; help=$(agls --help 2>&1); ` +
+		`case $help in *--all-hosts*) exec agls agents --json;; *"agls ls "*) exec agls ls --json local;; *) exec agls --json;; esac'`
 
-	// usage must mention "agls ls ", which remoteCommand looks for.
-	lsSyntax = "agls ls [-a,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]"
-	lsHelp   = "Usage: " + lsSyntax + `
+	// usage must mention "--all-hosts", which remoteCommand looks for.
+	agentsSyntax = "agls agents [-a,--all-hosts] [-l,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s]"
+	agentsHelp   = "Usage: " + agentsSyntax + `
 
-List the agents on this machine and, over SSH, on others. Name machines to ask
-only those; "local" is this one.
+List the agents running on this machine.
 
-  -a, --all-columns   add the PID and MEM columns
+  -a, --all-hosts     also ask the other machines, over SSH
+  -l, --all-columns   add the PID and MEM columns
   -j, --json          print JSON
   -f, --filter-jq     keep only the agents for which this jq expression is true,
                       such as '.status == "busy"' (field names as in --json)
-  -t, --timeout       longest to wait for each machine (default 20s)`
+  -t, --timeout       with -a, longest to wait for each machine (default 20s)`
 
-	usage = "Usage: " + lsSyntax + `
-       ` + sessionsSyntax + `
-       ` + tracesSyntax + `
-       agls version
-       agls update
-       agls jq-recipes
-       agls help
+	usage = `List the Claude Code and Codex agents running on this machine and others, and
+print their transcripts.
 
-List the Claude Code and Codex agents running on this machine and others.
-"agls help" describes the flags.`
+Usage:
+  ` + agentsSyntax + `
+      list the agents running on this machine, or with -a on all machines
+
+  ` + sessionsSyntax + `
+      list every transcript, running or ended, on this machine, or with -a on all
+
+  ` + tracesSyntax + `
+      print a session's transcript, with -a from whichever machine has it; without
+      an ID, that of the agent running in the current directory
+
+Other:
+  agls version   print this version and whether there is a newer one
+  agls update    install the latest release, if newer
+  agls jq        list ready-made filters for "agls traces -k"
+  agls help      describe every command and flag`
 )
 
 type hostStatus struct {
@@ -181,41 +194,33 @@ func queryHosts[T any](targets []target, ssh sshRunner, from source[T]) ([]hostS
 	return statuses, items
 }
 
-// gather collects from this machine and the others, or those named, and prints
+// gather collects from this machine and, if allHosts, the others, and prints
 // warnings. answered counts the machines that replied.
-func gather[T any](names []string, ssh sshRunner, stderr io.Writer, from source[T]) (statuses []hostStatus, items []T, answered int) {
+func gather[T any](allHosts bool, ssh sshRunner, stderr io.Writer, from source[T]) (statuses []hostStatus, items []T, answered int) {
 	items = []T{}
 	var targets []target
 	var failed []hostStatus
 	var warnings []string
-	// Asked only about this machine, don't go looking for others: that's what
-	// another agls does to us over SSH.
-	if len(names) == 0 || slices.ContainsFunc(names, func(n string) bool { return n != localName }) {
+	// Not asked about other machines, don't go looking for them: that's how
+	// another agls asks us over SSH.
+	if allHosts {
 		var configErr error
 		targets, failed, warnings, configErr = remoteTargets(ssh)
-		others := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == localName })
-		targets = selectTargets(targets, others)
-		if len(names) > 0 {
-			failed, warnings = nil, nil // about machines that weren't asked for
-		}
 		if configErr != nil {
-			// Matters even for named hosts: the config may say how to reach them.
 			warnings = append(warnings, "config ignored: "+configErr.Error())
 		}
 	}
 
-	if len(names) == 0 || slices.Contains(names, localName) {
-		status := hostStatus{Name: localName, Source: localName, OK: true}
-		found, notes, err := from.local()
-		if err != nil {
-			status.OK, status.Error = false, err.Error()
-		}
-		for i := range found {
-			from.setHost(&found[i], localName)
-		}
-		statuses, items = append(statuses, status), append(items, found...)
-		warnings = append(warnings, notes...)
+	status := hostStatus{Name: localName, Source: localName, OK: true}
+	found, notes, err := from.local()
+	if err != nil {
+		status.OK, status.Error = false, err.Error()
 	}
+	for i := range found {
+		from.setHost(&found[i], localName)
+	}
+	statuses, items = append(statuses, status), append(items, found...)
+	warnings = append(warnings, notes...)
 	remoteStatuses, remoteItems := queryHosts(targets, ssh, from)
 	statuses = append(append(statuses, remoteStatuses...), failed...)
 	items = append(items, remoteItems...)
@@ -233,7 +238,7 @@ func gather[T any](names []string, ssh sshRunner, stderr io.Writer, from source[
 	return statuses, items, answered
 }
 
-// runningAgents is what `ls` gathers.
+// runningAgents is what `agls agents` gathers.
 var runningAgents = source[Session]{
 	command: remoteCommand,
 	local: func() ([]Session, []string, error) {
@@ -258,8 +263,23 @@ func parseInterleaved(flags *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// parseFlags parses flags for a command that takes nothing else.
+func parseFlags(flags *flag.FlagSet, args []string) error {
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q (to list other machines, use -a)", flags.Arg(0))
+	}
+	return nil
+}
+
+func allHostsFlag(flags *flag.FlagSet) *bool {
+	return boolFlag(flags, "all-hosts", "a", "ask the other machines too")
+}
+
 func timeoutFlag(flags *flag.FlagSet) *time.Duration {
-	timeout := flags.Duration("timeout", 20*time.Second, "longest to wait for each machine")
+	timeout := flags.Duration("timeout", defaultTimeout, "longest to wait for each machine")
 	flags.DurationVar(timeout, "t", *timeout, "short for --timeout")
 	return timeout
 }
@@ -282,18 +302,18 @@ func selectTargets(targets []target, names []string) []target {
 	return dedupe(out)
 }
 
-// ls lists the agents on this machine and others: all of them, or those named.
-// A machine or source that fails is a warning; it errors only if none answered.
-func ls(args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("agls ls", flag.ContinueOnError)
+// listAgents is `agls agents`: the agents on this machine or on all of them. A
+// machine or source that fails is a warning; it errors only if none answered.
+func listAgents(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("agls agents", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	asJSON := boolFlag(flags, "json", "j", jsonHelp)
-	full := boolFlag(flags, "all-columns", "a", fullHelp)
+	allHosts := allHostsFlag(flags)
+	full := boolFlag(flags, "all-columns", "l", fullHelp)
 	expr := filterFlag(flags)
 	timeout := timeoutFlag(flags)
-	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, lsHelp) }
-	names, err := parseInterleaved(flags, args)
-	if err != nil {
+	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, agentsHelp) }
+	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
 	if *timeout <= 0 {
@@ -305,7 +325,7 @@ func ls(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	statuses, sessions, answered := gather(names, newSSHRunner(*timeout), stderr, runningAgents)
+	statuses, sessions, answered := gather(*allHosts, newSSHRunner(*timeout), stderr, runningAgents)
 	if sessions, err = applyFilter(matching, sessions); err != nil {
 		return err
 	}
@@ -317,6 +337,8 @@ func ls(args []string, stdout, stderr io.Writer) error {
 		err = printTable(stdout, sessions, *full)
 	case answered > 0 && matching != nil:
 		_, err = fmt.Fprintln(stdout, noMatch)
+	case answered > 0 && !*allHosts:
+		_, err = fmt.Fprintln(stdout, "No running Claude or Codex agents on this machine. -a asks the others too.")
 	case answered > 0:
 		_, err = fmt.Fprintf(stdout, "No running Claude or Codex agents on %d machine(s).\n", answered)
 	}

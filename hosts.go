@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// config is ~/.config/agls/config.json: which other machines `agls ls` asks.
+// config is ~/.config/agls/config.json: which other machines `agls agents` asks.
 type config struct {
 	Herdr *bool         `json:"herdr"` // saved Herdr machines; default true
 	Rex   *bool         `json:"rex"`   // Rex hosts with an ssh:// endpoint; default true

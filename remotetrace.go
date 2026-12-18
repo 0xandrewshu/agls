@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,6 +19,32 @@ func remoteTraceCommand(id string) (string, error) {
 	return `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v agls >/dev/null || exit 127; ` +
 		`agls --help 2>&1 | grep -q "agls traces " || { echo "agls there is too old for traces; update it" >&2; exit 1; }; ` +
 		`exec agls traces ` + id + `'`, nil
+}
+
+// findHost returns the name of the other machine that has a session's transcript.
+func findHost(id string, ssh sshRunner, stderr io.Writer) (string, error) {
+	_, sessions, _ := gather(true, ssh, stderr, source[SavedSession]{
+		command: sessionsCommand,
+		local:   func() ([]SavedSession, []string, error) { return nil, nil, nil }, // already searched
+		setHost: func(s *SavedSession, host string) { s.Host = host },
+	})
+	return hostOf(id, sessions)
+}
+
+func hostOf(id string, sessions []SavedSession) (string, error) {
+	var hosts []string
+	for _, s := range sessions {
+		if s.SessionID == id && !slices.Contains(hosts, s.Host) {
+			hosts = append(hosts, s.Host)
+		}
+	}
+	switch len(hosts) {
+	case 0:
+		return "", fmt.Errorf("no machine that answered has a trace file for session %s", id)
+	case 1:
+		return hosts[0], nil
+	}
+	return "", fmt.Errorf("several machines have session %s; pick one with --host: %s", id, dash(strings.Join(hosts, ", ")))
 }
 
 // copyRemoteTrace streams a transcript from another machine. Transcripts can be

@@ -16,18 +16,26 @@ import (
 	"github.com/itchyny/gojq"
 )
 
-const tracesSyntax = "agls traces [-H,--host HOST] [-o,--trace-output-jq EXPR] [SESSION-ID]"
+const tracesSyntax = "agls traces [-a,--all-hosts | -H,--host HOST] [-k,--jq-output-filter-key KEY | -o,--trace-output-jq EXPR] [SESSION-ID]"
 
 const tracesUsage = "Usage: " + tracesSyntax + `
 
 Print a session's trace (transcript) file. Without an ID, print that of the
 agent running in the current directory.
 
-  -H, --host             the machine the session is on, as "agls sessions" names
-                         it; needs a session ID
-  -o, --trace-output-jq  format the trace with a jq expression. Its input is the
-                         list of all the file's JSON lines; strings it outputs
-                         are printed as text, other values as JSON`
+  -a, --all-hosts
+      if the session isn't on this machine, look for it on the others; needs a
+      session ID
+  -H, --host
+      the machine the session is on, as "agls sessions -a" names it; needs a
+      session ID
+  -k, --jq-output-filter-key
+      format the trace with a ready-made filter, such as user;
+      "agls jq" lists the keys
+  -o, --trace-output-jq
+      format the trace with your own jq expression. Its input is the list of all
+      the file's JSON lines; strings it outputs are printed as text, other values
+      as JSON`
 
 func traces(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("agls traces", flag.ContinueOnError)
@@ -35,14 +43,31 @@ func traces(args []string, stdout, stderr io.Writer) error {
 	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, tracesUsage) }
 	expr := flags.String("trace-output-jq", "", "format the trace with a jq expression")
 	flags.StringVar(expr, "o", "", "short for --trace-output-jq")
+	key := flags.String("jq-output-filter-key", "", "format the trace with a ready-made filter")
+	flags.StringVar(key, "k", "", "short for --jq-output-filter-key")
 	host := flags.String("host", localName, "the machine the session is on")
 	flags.StringVar(host, "H", localName, "short for --host")
+	allHosts := allHostsFlag(flags)
 	ids, err := parseInterleaved(flags, args)
 	if err != nil {
 		return err
 	}
 	if len(ids) > 1 {
 		return errors.New("traces takes at most one session ID")
+	}
+	// Visit sees only the flags given, so `-k ""` is an unknown key rather than
+	// no flag at all.
+	keyGiven := false
+	flags.Visit(func(f *flag.Flag) { keyGiven = keyGiven || f.Name == "k" || f.Name == "jq-output-filter-key" })
+	if keyGiven {
+		if *expr != "" {
+			return errors.New("use --jq-output-filter-key or --trace-output-jq, not both")
+		}
+		r, err := findRecipe(parseRecipes(traceRecipes), *key)
+		if err != nil {
+			return err
+		}
+		*expr = r.script
 	}
 	var format *gojq.Code
 	if *expr != "" {
@@ -54,9 +79,25 @@ func traces(args []string, stdout, stderr io.Writer) error {
 	if len(ids) == 1 {
 		id = ids[0]
 	}
+	if *allHosts {
+		if *host != localName {
+			return errors.New("use --all-hosts or --host, not both")
+		}
+		if id == "" {
+			return errors.New("--all-hosts needs a session ID (see `agls sessions -a`)")
+		}
+		if _, err := findTrace(id); err != nil {
+			if !isPlainID(id) {
+				return err
+			}
+			if *host, err = findHost(id, newSSHRunner(defaultTimeout), stderr); err != nil {
+				return err
+			}
+		}
+	}
 	if *host != localName {
 		if id == "" {
-			return errors.New("--host needs a session ID (see `agls sessions`)")
+			return errors.New("--host needs a session ID (see `agls sessions -a`)")
 		}
 		if format == nil {
 			return copyRemoteTrace(*host, id, stdout, stderr)

@@ -38,20 +38,21 @@ type sessionsOutput struct {
 const (
 	// headBytes bounds the search for a transcript's working directory.
 	headBytes = 4 << 20
-	// sessionsCommand asks another machine for its own transcripts only.
+	// sessionsCommand asks another machine for its own transcripts only, which
+	// releases without --all-hosts need to be told.
 	sessionsCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v agls >/dev/null || exit 127; ` +
-		`agls --help 2>&1 | grep -q "agls sessions " || { echo "agls there is too old for sessions; update it" >&2; exit 1; }; ` +
-		`exec agls sessions --json local'`
-	sessionsSyntax = "agls sessions [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]"
+		`case $(agls --help 2>&1) in *--all-hosts*) exec agls sessions --json;; *"agls sessions "*) exec agls sessions --json local;; ` +
+		`*) echo "agls there is too old for sessions; update it" >&2; exit 1;; esac'`
+	sessionsSyntax = "agls sessions [-a,--all-hosts] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s]"
 	sessionsHelp   = "Usage: " + sessionsSyntax + `
 
-List every transcript on this machine and others, whether or not its agent is
-still running. Name machines to ask only those; "local" is this one.
+List every transcript on this machine, whether or not its agent is still running.
 
+  -a, --all-hosts     also ask the other machines, over SSH
   -j, --json          print JSON
   -f, --filter-jq     keep only the sessions for which this jq expression is true,
                       such as '.project_name == "agls"' (field names as in --json)
-  -t, --timeout       longest to wait for each machine (default 20s)`
+  -t, --timeout       with -a, longest to wait for each machine (default 20s)`
 )
 
 // transcriptCWD reads the working directory a Claude Code transcript records,
@@ -137,12 +138,12 @@ func boolRank(b bool) int {
 func listSessions(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("agls sessions", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	allHosts := allHostsFlag(flags)
 	asJSON := boolFlag(flags, "json", "j", jsonHelp)
 	expr := filterFlag(flags)
 	timeout := timeoutFlag(flags)
 	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, sessionsHelp) }
-	names, err := parseInterleaved(flags, args)
-	if err != nil {
+	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
 	if *timeout <= 0 {
@@ -153,7 +154,7 @@ func listSessions(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	statuses, sessions, answered := gather(names, newSSHRunner(*timeout), stderr, source[SavedSession]{
+	statuses, sessions, answered := gather(*allHosts, newSSHRunner(*timeout), stderr, source[SavedSession]{
 		command: sessionsCommand,
 		local: func() ([]SavedSession, []string, error) {
 			home, err := os.UserHomeDir()
@@ -179,6 +180,8 @@ func listSessions(args []string, stdout, stderr io.Writer) error {
 		err = printSessions(stdout, sessions, time.Now())
 	case answered > 0 && matching != nil:
 		_, err = fmt.Fprintln(stdout, "No sessions match the filter.")
+	case answered > 0 && !*allHosts:
+		_, err = fmt.Fprintln(stdout, "No transcripts on this machine. -a asks the others too.")
 	case answered > 0:
 		_, err = fmt.Fprintf(stdout, "No transcripts on %d machine(s).\n", answered)
 	}

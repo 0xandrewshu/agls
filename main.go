@@ -20,7 +20,7 @@ import (
 // Session is one running agent process. Field names follow `abtop --json` where
 // both tools report the same thing. Unknown values are omitted.
 type Session struct {
-	Host        string  `json:"host,omitempty"` // the machine, set by ls
+	Host        string  `json:"host,omitempty"` // the machine, set by listAgents
 	AgentCLI    string  `json:"agent_cli"`
 	PID         int     `json:"pid"`
 	PPID        int     `json:"ppid"`
@@ -65,9 +65,9 @@ func main() {
 		name = os.Args[1]
 	}
 	commands := map[string]func([]string, io.Writer, io.Writer) error{
-		"ls": ls, "sessions": listSessions, "traces": traces,
+		"agents": listAgents, "sessions": listSessions, "traces": traces,
 		"version": versionCommand, "update": update,
-		"help": help, "jq-recipes": jqRecipes,
+		"help": help, "jq": jqRecipes,
 	}
 	command, ok := commands[name]
 	switch {
@@ -81,7 +81,7 @@ func main() {
 		// installed".
 		fmt.Fprintln(os.Stderr, usage)
 		if name == "" {
-			fmt.Fprintln(os.Stderr, "\nagls: command not found")
+			fmt.Fprintln(os.Stderr, "\nagls: no command given")
 		} else {
 			fmt.Fprintf(os.Stderr, "\nagls: command not found: %s\n", dash(name))
 		}

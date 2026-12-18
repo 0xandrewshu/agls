@@ -84,7 +84,8 @@ func TestRemoteSessionAndTraceCommands(t *testing.T) {
 		name, command, help, want string
 		exit                      int
 	}{
-		{"sessions", sessionsCommand, usage, "sessions --json local", 0},
+		{"sessions", sessionsCommand, usage, "sessions --json", 0},
+		{"sessions that ask everyone", sessionsCommand, "Usage: agls sessions [--json] [HOST...]", "sessions --json local", 0},
 		{"traces", trace, usage, "traces abc-1", 0},
 		{"too old for sessions", sessionsCommand, "Usage: agls [--json]", "too old for sessions", 1},
 		{"too old for traces", trace, "Usage: agls [--json]", "too old for traces", 1},
@@ -98,6 +99,23 @@ func TestRemoteSessionAndTraceCommands(t *testing.T) {
 	for _, id := range []string{"", "a b", "x';id;'", "$(id)", "-o"} {
 		if _, err := remoteTraceCommand(id); err == nil {
 			t.Errorf("accepted the ID %q", id)
+		}
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	sessions := []SavedSession{
+		{SessionID: "one", Host: "a"},
+		{SessionID: "one", Host: "a"},
+		{SessionID: "two", Host: "a"},
+		{SessionID: "two", Host: "b"},
+	}
+	if host, err := hostOf("one", sessions); err != nil || host != "a" {
+		t.Errorf("one = %q, %v", host, err)
+	}
+	for _, id := range []string{"two", "none"} {
+		if host, err := hostOf(id, sessions); err == nil {
+			t.Errorf("%s = %q, want an error", id, host)
 		}
 	}
 }

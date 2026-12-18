@@ -26,21 +26,23 @@ gh release download -R 0xandrewshu/agls -p agls_linux_amd64.tar.gz -O - |
 ## Use
 
 ```sh
-agls ls                   # agents on all machines
-agls ls local             # only on this machine (quicker: nothing over SSH)
-agls ls buildbox          # only on the machines named
-agls ls -f '.status == "busy"'   # --filter-jq: only matching agents
+agls agents               # agents on this machine
+agls agents -a            # --all-hosts: on the other machines too, over SSH
+agls agents -f '.status == "busy"'   # --filter-jq: only matching agents
 agls help                 # every command and flag in detail
-agls jq-recipes           # prints docs/trace-recipes.md, for traces -o
+agls jq                   # ready-made filters for traces -k, by key
 agls version              # this version, and whether there is a newer one
 agls update               # install the latest release, if newer
-agls sessions             # every transcript, running or ended, by project
+agls sessions             # every transcript here, running or ended, by project
+agls sessions -a          # --all-hosts: on the other machines too
 agls traces [SESSION-ID]  # print a session's transcript file
-agls traces -H HOST ID    # --host: one on another machine
-agls traces -o EXPR [ID]  # --trace-output-jq: format it with jq
+agls traces -a ID         # --all-hosts: find it on any machine
+agls traces -H HOST ID    # --host: one on the machine named
+agls traces -k KEY [ID]   # --jq-output-filter-key: format it, e.g. user
+agls traces -o EXPR [ID]  # --trace-output-jq: format it with your own jq
 ```
 
-`-a,--all-columns` adds the PID and MEM columns; `-j` prints everything, for scripts.
+`-l,--all-columns` adds the PID and MEM columns; `-j` prints everything, for scripts.
 
 `-f,--filter-jq EXPR` keeps the agents for which a
 [jq](https://jqlang.org) expression is true. It runs on each agent's JSON, so use
@@ -50,8 +52,8 @@ the field names under "JSON output", not the column names (the `MACHINE` column 
 default:
 
 ```sh
-agls ls -f '.host != "local"'            # other machines only
-agls ls -f '(.model // "") | startswith("claude-")'
+agls agents -a -f '.host != "local"'     # other machines only
+agls agents -f '(.model // "") | startswith("claude-")'
 ```
 
 `jq` doesn't need to be installed.
@@ -63,21 +65,32 @@ Plain `agls` has no default command: it prints the usage and fails.
 installer below, built into `agls`, and replaces the binary you ran. It leaves
 development builds alone.
 
-`agls sessions [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]`
-lists every transcript on this machine and others, whether or not its agent still
-runs, grouped by machine and working directory, newest first. Sub-agent
-transcripts are left out. Machines are chosen as for `ls`, and need an `agls`
-that has `sessions`. `agls help` shows a loop that exports what it lists.
+`agls sessions [-a,--all-hosts] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s]`
+lists every transcript on this machine, whether or not its agent still runs,
+grouped by machine and working directory, newest first. Sub-agent transcripts are
+left out. With `-a`, the other machines need an `agls` that has `sessions`. `agls help` shows a loop that exports what it lists.
 
 `agls traces` prints the raw JSONL transcript of a session, running or ended, on
-this machine or, with `-H,--host`, another. Without an ID it picks the agent running in the current
+this machine. `-a,--all-hosts` looks on the others if it isn't here, and
+`-H,--host` goes straight to one machine; a name no source knows is used as an
+SSH destination. Without an ID it picks the agent running in the current
 directory, and lists the IDs if there is more than one. Transcripts hold whole
 conversations, including tool output, so review before sharing.
 
-`-o,--trace-output-jq EXPR` formats the transcript instead. The expression runs
-once, on the list of all the file's JSON lines (like `jq -s`), and strings it
-outputs are printed as text. [docs/trace-recipes.md](docs/trace-recipes.md) has
-expressions for showing just the conversation, a shortened one, or tool calls.
+`-k,--jq-output-filter-key KEY` formats the transcript with a ready-made filter
+instead, such as `user` or `tool_calls`. `agls jq` lists the
+keys; its `-d,--describe KEY` explains one, and `-v,--verbose` all of them
+([docs/trace-recipes.md](docs/trace-recipes.md)).
+
+`-o,--trace-output-jq EXPR` formats it with your own jq expression, which runs
+once, on the list of all the file's JSON lines (like `jq -s`). Strings it outputs
+are printed as text. To start from a ready-made filter, save its script with
+`agls jq -o,--output-as-jq KEY`, and keep the double quotes when using it:
+
+```sh
+agls jq -o user > my-filter.jq
+agls traces -o "$(cat my-filter.jq)" SESSION-ID
+```
 
 From a checkout: `go build -o agls .` and `go test ./...`.
 Once per clone, `make tools hooks` turns on the
@@ -87,11 +100,11 @@ Requires `ps`, plus `lsof` on macOS. `git` is used for branch names if present.
 
 ## Other machines
 
-`agls ls [-a,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s] [HOST...]`
-lists this machine, runs `agls` over SSH on each of the others at once, and
-merges the results; the `MACHINE` column says where each agent is (`local` is
-this one). Other machines need `agls` installed (see "Install"). Naming machines
-asks only those; a name no source knows is used as an SSH destination.
+`agls agents [-a,--all-hosts] [-l,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s]`
+lists this machine and uses no SSH. With `-a` it also runs `agls` over SSH on each
+of the others at once, and merges the results; the `MACHINE` column says where
+each agent is (`local` is this one). Other machines need `agls` installed (see
+"Install").
 
 SSH runs non-interactively, so each machine needs key login and, apart from VMs
 found through Incus, an already-trusted host key.
@@ -130,13 +143,13 @@ VM host keys are accepted on first sight and kept by VM name in
 
 A machine that fails is reported as a warning and the others are still listed.
 An unreadable config file is also a warning, and no machines are found in it or
-the tools it configures; hosts you name are still tried.
+the tools it configures; a host named with `traces -H` is still tried.
 The exit status is non-zero only if no machine answered; scripts that need every
 machine should check `hosts[].ok`.
 
 ## JSON output
 
-`agls ls --json` prints
+`agls agents --json` prints
 `{"generated_at_ms": ..., "hosts": [{"name", "source", "ok", "error"}], "sessions": [...]}`,
 one session per agent process, each with a `host` field. Sessions are grouped by
 machine and sorted by PID, followed by that machine's Codex background sessions.

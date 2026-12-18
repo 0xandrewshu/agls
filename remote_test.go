@@ -109,11 +109,12 @@ func TestQueryHosts(t *testing.T) {
 
 // The remote command must pick the local listing each release understands.
 func TestRemoteCommand(t *testing.T) {
-	if !strings.Contains(usage, "agls ls ") {
+	if !strings.Contains(usage, "--all-hosts") {
 		t.Fatal("usage lacks the text remoteCommand looks for")
 	}
 	for _, c := range []struct{ name, help, want string }{
-		{"current", usage, "ls --json local"},
+		{"current", usage, "agents --json"},
+		{"when it was ls", "Usage: agls ls [-j,--json] [HOST...]", "ls --json local"},
 		{"before ls", "Usage: agls [--json | --version]", "--json"},
 	} {
 		home := t.TempDir()
