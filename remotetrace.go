@@ -47,15 +47,12 @@ func hostOf(id string, sessions []SavedSession) (string, error) {
 	return "", fmt.Errorf("several machines have session %s; pick one with --host: %s", id, dash(strings.Join(hosts, ", ")))
 }
 
-// connectTimeout is how long to wait for SSH to connect before a copy.
-const connectTimeout = 10 * time.Second
-
 // copyRemoteTrace streams a transcript from the machine with the given name.
 func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
 	if _, err := remoteTraceCommand(id); err != nil {
 		return err // before looking for the machine
 	}
-	targets, _, _, configErr := remoteTargets(newSSHRunner(2 * connectTimeout))
+	targets, _, _, configErr := remoteTargets()
 	if configErr != nil {
 		_, _ = fmt.Fprintln(stderr, "agls: warning: config ignored:", dash(configErr.Error()))
 	}
@@ -72,11 +69,13 @@ func fetchTrace(t target, id string, stdout io.Writer) error {
 	if !safeDest(t.Dest) {
 		return errors.New("bad SSH destination")
 	}
-	args := append([]string{"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}, sshArgs(t, command, connectTimeout)...)
-	cmd := exec.Command("ssh", args...) //nolint:gosec // G204: no local shell; destination and ID checked above
+	// Last, as ssh takes the first value it's given: a kept connection has its own.
+	t.Opts = append(slices.Clone(t.Opts), "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
+	cmd := exec.Command("ssh", sshArgs(t, command, connectTimeout)...) //nolint:gosec // G204: no local shell; destination and ID checked above
 	problem := &cappedBuffer{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, problem
 	cmd.WaitDelay = time.Second
+	// Not ignoreWaitDelay: a transcript that was cut off must not look complete.
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 127 {

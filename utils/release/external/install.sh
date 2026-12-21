@@ -4,18 +4,28 @@
 #   curl -fsSL https://github.com/0xandrewshu/agls/releases/latest/download/install.sh | sh
 #
 # No login or token is needed. Settings, all optional (put them after the pipe: `| AGLS_VERSION=… sh`):
-#   AGLS_VERSION       the release to install, such as v0.1.0 (default: the latest)
+#   AGLS_VERSION       the release to install, such as v0.1.0 or v0.2.0-rc.1 (default: the latest)
 #   AGLS_INSTALL_DIR   where to put agls (default: ~/.local/bin)
 #   AGLS_REPO          OWNER/NAME of another repository to install from (default: 0xandrewshu/agls)
+#   AGLS_RC_REPO       OWNER/NAME that an alpha, beta or rc AGLS_VERSION comes from, such as a private
+#                      repository (default: AGLS_REPO). It's asked with a token from the first request
+#   AGLS_DEV_REPO      the same, for a dev AGLS_VERSION. A release (vX.Y.Z) comes only from AGLS_REPO
 #   GH_TOKEN, GITHUB_TOKEN   a token for GitHub's rate limit, or to read a private repository. It is
-#                            sent only to https://api.github.com, never to another address.
+#                            sent only to https://api.github.com, never to another address. For
+#                            AGLS_RC_REPO or AGLS_DEV_REPO, without one, `gh auth token` is used.
 #
 # See docs/releasing.md.
 set -eu
 
 REPO=${AGLS_REPO:-0xandrewshu/agls}
 API_BASE=${GITHUB_API_URL:-https://api.github.com}
-API="$API_BASE/repos/$REPO/releases"
+# The repository AGLS_VERSION comes from: REPO for a release or the latest, else the one named for its kind.
+FROM=$REPO
+case "${AGLS_VERSION:-}" in
+  *-dev.*) FROM=${AGLS_DEV_REPO:-$REPO} ;;
+  *-alpha.* | *-beta.* | *-rc.*) FROM=${AGLS_RC_REPO:-$REPO} ;;
+esac
+API="$API_BASE/repos/$FROM/releases"
 
 die() {
   echo "install agls: $*" >&2
@@ -61,16 +71,25 @@ main() {
 
   token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
   # These go into a URL path, so they have to look like what they should be.
-  case "$REPO" in
-    */*/* | */ | /* | *..* | *[!A-Za-z0-9._/-]* | '') die "AGLS_REPO must look like OWNER/NAME, not '$REPO'" ;;
-    */*) ;;
-    *) die "AGLS_REPO must look like OWNER/NAME, not '$REPO'" ;;
-  esac
+  for repo in "$REPO" "$FROM"; do
+    case "$repo" in
+      */*/* | */ | /* | -* | .* | *..* | */. | *[!A-Za-z0-9._/-]* | '') die "a repository must look like OWNER/NAME, not '$repo'" ;;
+      */*) ;;
+      *) die "a repository must look like OWNER/NAME, not '$repo'" ;;
+    esac
+  done
   case "${AGLS_VERSION:-}" in
     '' | v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*)
       case "${AGLS_VERSION:-}" in *..* | *[!A-Za-z0-9.-]*) die "AGLS_VERSION must look like v1.2.3, not '$AGLS_VERSION'" ;; esac ;;
     *) die "AGLS_VERSION must look like v1.2.3, not '$AGLS_VERSION'" ;;
   esac
+  # Another repository, such as a private one, answers 404 without a token, so it gets one from the start.
+  if [ "$(printf '%s' "$FROM" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')" ]; then
+    if [ -z "$token" ] && [ "$API_BASE" = https://api.github.com ] && command -v gh >/dev/null 2>&1; then
+      token=$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token 2>/dev/null </dev/null) || token=
+    fi
+    [ -n "$token" ] || die "$FROM is read with a token, and none was found: run 'gh auth login', or set GH_TOKEN"
+  fi
 
   tmp=$(mktemp -d)
   new=
@@ -80,7 +99,7 @@ main() {
   release=latest
   [ -z "${AGLS_VERSION:-}" ] || release="tags/v${AGLS_VERSION#v}"
   fetch application/vnd.github+json "$API/$release" "$tmp/release.json" ||
-    die "can't read release ${AGLS_VERSION:-latest} of $REPO. A 404 means there's no such release, or the repository is private and needs a token that can read it in GH_TOKEN"
+    die "can't read release ${AGLS_VERSION:-latest} of $FROM. A 404 means there's no such release, or the repository is private and needs a token that can read it in GH_TOKEN"
   tag=$(tr ',{}' '[\n*]' <"$tmp/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
   [ -n "$tag" ] || die "can't find the version in GitHub's answer"
 

@@ -8,9 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,8 +17,11 @@ import (
 )
 
 const (
-	parallelHosts = 8
+	parallelHosts = 32
 	maxReply      = 16 << 20
+	// connectTimeout is how long to wait for SSH to connect, so that a machine
+	// that's off doesn't hold up the listing.
+	connectTimeout = 5 * time.Second
 	// defaultTimeout is how long to wait for each machine's listing.
 	defaultTimeout = 20 * time.Second
 	// remoteCommand finds agls where the installer puts it: a non-interactive
@@ -96,6 +97,10 @@ func sshArgs(t target, command string, connect time.Duration) []string {
 		"-o", "BatchMode=yes", // never stop to ask for a password
 		"-o", "ConnectTimeout=" + strconv.Itoa(max(int(connect.Seconds()), 1)),
 		"-o", "ClearAllForwardings=yes",
+		// Not covered by the line above. agls needs neither, and a forwarded
+		// agent lets the other machine's root use the user's keys.
+		"-o", "ForwardAgent=no",
+		"-o", "ForwardX11=no",
 	}
 	args = append(args, t.Opts...)
 	return append(args, "--", t.Dest, command)
@@ -121,12 +126,12 @@ func newSSHRunner(timeout time.Duration) sshRunner {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "ssh", sshArgs(t, command, timeout/2)...) //nolint:gosec // G204: no local shell; destination checked above
+		cmd := exec.CommandContext(ctx, "ssh", sshArgs(t, command, min(timeout/2, connectTimeout))...) //nolint:gosec // G204: no local shell; destination checked above
 		stdout := &cappedBuffer{max: maxReply}
 		stderr := &cappedBuffer{max: 64 << 10}
 		cmd.Stdout, cmd.Stderr = stdout, stderr
 		cmd.WaitDelay = time.Second // a ProxyJump child can hold the pipes open
-		err := cmd.Run()
+		err := ignoreWaitDelay(cmd.Run())
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("no answer within %s", timeout)
 		}
@@ -142,6 +147,16 @@ func newSSHRunner(timeout time.Duration) sshRunner {
 		}
 		return stdout.Bytes(), nil
 	}
+}
+
+// ignoreWaitDelay drops the error for ssh having succeeded while something it
+// left behind, such as a kept connection, still holds its output open. Only for
+// replies in JSON, where one that was cut off doesn't parse.
+func ignoreWaitDelay(err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
 }
 
 var errNotFound = errors.New("command not found on the remote machine")
@@ -214,7 +229,7 @@ func gather[T any](allHosts bool, ssh sshRunner, stderr io.Writer, from source[T
 	// another agls asks us over SSH.
 	if allHosts {
 		var configErr error
-		targets, failed, warnings, configErr = remoteTargets(ssh)
+		targets, failed, warnings, configErr = remoteTargets()
 		if configErr != nil {
 			warnings = append(warnings, "config ignored: "+configErr.Error())
 		}
@@ -359,22 +374,26 @@ func listAgents(args []string, stdout, stderr io.Writer) error {
 
 // remoteTargets finds the other machines. A broken config is an error and yields
 // none: guessing at defaults could contact machines it had turned off.
-func remoteTargets(ssh sshRunner) ([]target, []hostStatus, []string, error) {
+func remoteTargets() ([]target, []hostStatus, []string, error) {
 	dir, err := configDir()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	c, err := loadConfig(filepath.Join(dir, "config.json"))
+	c, err := loadConfig(dir)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	var warnings []string
-	if len(c.Incus) > 0 {
-		// ssh needs the folder to exist to record VM host keys.
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			warnings = append(warnings, err.Error())
+	targets, failed, notes := discover(c)
+	if c.Network.ReuseConnections {
+		sockets, err := socketFolder(dir)
+		if err != nil {
+			warnings = append(warnings, "not reusing connections: "+err.Error())
+		} else {
+			for i, t := range targets {
+				targets[i] = reuseConnection(t, sockets, c.Network.ReuseSeconds)
+			}
 		}
 	}
-	targets, failed, notes := discover(c, dir, ssh)
 	return targets, failed, append(warnings, notes...), nil
 }

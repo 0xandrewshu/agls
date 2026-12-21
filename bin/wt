@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+# Usage: ./bin/wt <command> [options]
+#   add <branch>
+#   list|ls|status [-a|--all]
+#   remove|rm <query> [--exact|-e] [--force|-f] [--yes|-y]
+#
+# Runs on a developer machine, in any checkout of agls. Creates and removes git worktrees beside
+# the main repo as ../<repo>-<descriptor>, where the descriptor is the branch name camel-cased
+# (feat/bulk-edit -> featBulkEdit). It changes nothing else: remove keeps the branch, and is a dry
+# run unless given -y.
+
+set -euo pipefail
+
+INVOKE_DIR=$(pwd)
+# The first entry from git worktree list is always the main worktree,
+# regardless of which worktree this script is invoked from.
+MAIN_REPO=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
+cd "$MAIN_REPO"
+MAIN_REAL=$(pwd -P)
+PARENT_DIR=$(dirname "$MAIN_REAL")
+REPO_NAME=$(basename "$MAIN_REAL")
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+# feat/bulk-edit -> featBulkEdit; a leading "<repo>" segment is dropped.
+generate_descriptor() {
+  local branch="$1" result="" first=true part
+  IFS='/-' read -ra PARTS <<< "$branch"
+  for part in "${PARTS[@]}"; do
+    [ -z "$part" ] && continue
+    if $first; then
+      result="$(printf %s "$part" | tr '[:upper:]' '[:lower:]')"; first=false
+    else
+      result="${result}$(printf %s "${part:0:1}" | tr '[:lower:]' '[:upper:]')${part:1}"
+    fi
+  done
+  result="${result#"$REPO_NAME"}"
+  [ -z "$result" ] && result="${branch//\//-}"
+  echo "$result"
+}
+
+# The branch new worktrees start from: origin's default branch, else main.
+default_base() {
+  local ref
+  ref=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  echo "${ref:-origin/main}"
+}
+
+# Path relative to the main repo's parent, e.g. ../agls-foo
+rel_path() {
+  local real="$1"
+  if [[ "$real" == "$PARENT_DIR/"* ]]; then echo "../${real#"$PARENT_DIR"/}"; else echo "$real"; fi
+}
+
+# ── add ───────────────────────────────────────────────────────────────────────
+
+cmd_add() {
+  local BRANCH=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -*) echo "Unknown flag: $1" >&2; exit 1 ;;
+      *)
+        [ -n "$BRANCH" ] && { echo "Unexpected argument: $1" >&2; exit 1; }
+        BRANCH="$1"; shift ;;
+    esac
+  done
+  [ -z "$BRANCH" ] && { echo "Usage: ./bin/wt add <branch>" >&2; exit 1; }
+
+  local desc rel abs
+  desc=$(generate_descriptor "$BRANCH")
+  rel="../$REPO_NAME-$desc"
+  abs="$PARENT_DIR/$REPO_NAME-$desc"
+
+  echo "Branch:   $BRANCH"
+  echo "Worktree: $rel"
+  echo ""
+
+  [ -e "$abs" ] && { echo "Error: $rel already exists" >&2; exit 1; }
+
+  echo "Fetching from origin..."
+  git fetch origin
+  echo ""
+
+  if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+    # Local branch exists: check it out as-is.
+    git worktree add "$abs" "$BRANCH"
+  elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+    # Remote only: create a local tracking branch.
+    git worktree add "$abs" -b "$BRANCH" "origin/$BRANCH"
+  else
+    # New branch off the default branch. --no-track keeps push/pull from
+    # aiming at the base branch.
+    local base
+    base=$(default_base)
+    echo "New branch from $base"
+    git worktree add --no-track "$abs" -b "$BRANCH" "$base"
+  fi
+
+  if [ -f "$MAIN_REPO/.claude/settings.local.json" ]; then
+    # The branch just checked out decides what's at these paths: refuse a symlink, so the copy
+    # can't be redirected outside the worktree.
+    if [ -L "$abs/.claude" ] || [ -L "$abs/.claude/settings.local.json" ]; then
+      echo "✗ Not copying .claude/settings.local.json: the worktree has a symlink at .claude or the settings file" >&2
+    else
+      mkdir -p "$abs/.claude"
+      cp "$MAIN_REPO/.claude/settings.local.json" "$abs/.claude/settings.local.json"
+      echo "✓ Copied .claude/settings.local.json"
+    fi
+  fi
+
+  echo ""
+  echo "✓ Worktree ready:"
+  printf '  cd %q\n' "$abs" # absolute: the caller may be in a subfolder
+}
+
+# ── list ──────────────────────────────────────────────────────────────────────
+
+cmd_list() {
+  local ALL=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --all|-a) ALL=1; shift ;;
+      *) echo "Unknown argument: $1" >&2; exit 1 ;;
+    esac
+  done
+
+  local invoke_real
+  invoke_real=$(cd "$INVOKE_DIR" && pwd -P)
+
+  # Parse porcelain blocks into "rel<TAB>branch<TAB>sha<TAB>real" rows.
+  local rows=() path="" branch="" sha="" line
+  flush() {
+    [ -z "$path" ] && return
+    local real
+    real=$(cd "$path" 2>/dev/null && pwd -P || echo "$path")
+    if [ "$ALL" -eq 1 ] || [[ "$real" != "$MAIN_REAL/.claude/worktrees/"* ]]; then
+      rows+=("$(rel_path "$real")	${branch:-(detached)}	${sha:0:7}	$real")
+    fi
+    path="" branch="" sha=""
+  }
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) flush; path="${line#worktree }" ;;
+      "HEAD "*)     sha="${line#HEAD }" ;;
+      "branch "*)   branch="${line#branch refs/heads/}" ;;
+    esac
+  done < <(git worktree list --porcelain)
+  flush
+
+  # Main repo first, the rest sorted by directory.
+  local main_row="" others=() r
+  for r in "${rows[@]}"; do
+    if [ "${r##*	}" = "$MAIN_REAL" ]; then main_row="$r"; else others+=("$r"); fi
+  done
+
+  local width=4
+  for r in "${rows[@]}"; do
+    local d="${r%%	*}"
+    [ "${r##*	}" = "$MAIN_REAL" ] && d="$d (main)"
+    [ ${#d} -gt $width ] && width=${#d}
+  done
+
+  printf '  %-*s  %-7s  %s\n' "$width" "PATH" "HEAD" "BRANCH"
+  {
+    if [ -n "$main_row" ]; then echo "$main_row"; fi
+    if [ ${#others[@]} -gt 0 ]; then printf '%s\n' "${others[@]}" | sort; fi
+  } | while IFS=$'\t' read -r d b s real; do
+    local mark=" "
+    [ "$real" = "$invoke_real" ] && mark="*"
+    local label="$d"
+    [ "$real" = "$MAIN_REAL" ] && label="$d (main)"
+    printf '%s %-*s  %-7s  %s\n' "$mark" "$width" "$label" "$s" "$b"
+  done
+}
+
+# ── remove ────────────────────────────────────────────────────────────────────
+
+cmd_remove() {
+  local TARGET="" EXACT=0 FORCE=0 YES=0
+  local ORIG_ARGS=("$@")
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --exact|-e) EXACT=1; shift ;;
+      --force|-f) FORCE=1; shift ;;
+      --yes|-y)   YES=1; shift ;;
+      -*) echo "Unknown flag: $1" >&2; exit 1 ;;
+      *)
+        [ -n "$TARGET" ] && { echo "Unexpected argument: $1" >&2; exit 1; }
+        TARGET="$1"; shift ;;
+    esac
+  done
+
+  if [ -z "$TARGET" ]; then
+    cat >&2 <<EOF
+Usage: ./bin/wt remove <query> [-f] [-y]
+       ./bin/wt remove --exact <path> [-f] [-y]
+
+<query> is a case-insensitive substring of the worktree directory name
+(../$REPO_NAME-<match>); it must match exactly one worktree.
+
+Every remove is a dry run that prints what it would do; add -y to delete.
+The branch itself is kept.
+
+  -e, --exact   Treat the argument as a directory path
+  -f, --force   Remove even with uncommitted or untracked changes
+  -y, --yes     Confirm the deletion
+EOF
+    exit 1
+  fi
+
+  local target_real=""
+  if [ "$EXACT" -eq 0 ]; then
+    if [[ "$TARGET" =~ [^a-zA-Z0-9_-] ]]; then
+      echo "Error: query may only contain a-z A-Z 0-9 _ - (use --exact for a path)" >&2
+      exit 1
+    fi
+    local query matches=() line wt_real base
+    query="$(printf %s "$TARGET" | tr '[:upper:]' '[:lower:]')"
+    while IFS= read -r line; do
+      [[ "$line" == worktree\ * ]] || continue
+      wt_real=$(cd "${line#worktree }" 2>/dev/null && pwd -P || echo "${line#worktree }")
+      [ "$wt_real" = "$MAIN_REAL" ] && continue
+      base=$(basename "$wt_real")
+      [[ "$wt_real" == "$PARENT_DIR/$REPO_NAME-"* ]] || continue
+      local suffix="${base#"$REPO_NAME"-}"
+      [[ "$(printf %s "$suffix" | tr '[:upper:]' '[:lower:]')" == *"$query"* ]] && matches+=("$wt_real")
+    done < <(git worktree list --porcelain)
+
+    if [ ${#matches[@]} -eq 0 ]; then
+      echo "Error: no worktree matched '$TARGET' in ../$REPO_NAME-*" >&2; exit 1
+    fi
+    if [ ${#matches[@]} -gt 1 ]; then
+      echo "Error: '$TARGET' matched ${#matches[@]} worktrees; be more specific:" >&2
+      printf '  %s\n' "${matches[@]}" >&2
+      exit 1
+    fi
+    target_real="${matches[0]}"
+  else
+    target_real=$(cd "$INVOKE_DIR" && cd "$TARGET" 2>/dev/null && pwd -P) || {
+      echo "Error: '$TARGET' does not exist" >&2; exit 1
+    }
+  fi
+
+  [ "$target_real" = "$MAIN_REAL" ] && { echo "Error: cannot remove the main repo" >&2; exit 1; }
+
+  local known=false line
+  while IFS= read -r line; do
+    [[ "$line" == worktree\ * ]] || continue
+    [ "$(cd "${line#worktree }" 2>/dev/null && pwd -P)" = "$target_real" ] && known=true
+  done < <(git worktree list --porcelain)
+  $known || { echo "Error: '$TARGET' is not a worktree of this repo" >&2; exit 1; }
+
+  local rel branch dirty
+  rel=$(rel_path "$target_real")
+  branch=$(git -C "$target_real" branch --show-current 2>/dev/null || true)
+  dirty=$(git -C "$target_real" status --porcelain 2>/dev/null || true)
+
+  if [ "$YES" -eq 0 ]; then
+    echo "Dry run — would remove: $rel${branch:+ (branch $branch, kept)}"
+    if [ -n "$dirty" ]; then
+      echo "  ⚠ has uncommitted changes:"
+      # sed reads all of it, so a long list can't end the script with SIGPIPE under pipefail.
+      printf '%s\n' "$dirty" | sed -n '1,10s/^/    /p'
+      [ "$FORCE" -eq 0 ] && echo "  git will refuse without -f"
+    fi
+    echo "Re-invoke with -y to confirm:"
+    # %q keeps each argument whole when pasted, such as a path with a space.
+    printf '  ./bin/wt remove'; printf ' %q' "${ORIG_ARGS[@]}"; printf ' -y\n'
+    exit 0
+  fi
+
+  if [ "$FORCE" -eq 1 ]; then
+    git worktree remove --force "$target_real"
+  else
+    git worktree remove "$target_real" || {
+      echo "Hint: re-run with -f to discard uncommitted changes." >&2; exit 1
+    }
+  fi
+  echo "✓ Removed $rel${branch:+ (branch $branch kept; delete with: git branch -d $(printf %q "$branch"))}"
+}
+
+# ── help ──────────────────────────────────────────────────────────────────────
+
+cmd_help() {
+  cat <<EOF
+Usage: ./bin/wt <command> [options]
+
+Commands:
+  add <branch>                  Create ../$REPO_NAME-<descriptor> for <branch>
+                                (local branch, else origin/<branch>, else new
+                                branch from $(default_base))
+  list|ls|status [-a|--all]     List worktrees (* = current). -a includes
+                                .claude/worktrees/
+  remove|rm <query> [-e] [-f] [-y]
+                                Remove a worktree by fuzzy match (dry run
+                                unless -y; -f discards uncommitted changes;
+                                -e treats the argument as a path)
+EOF
+}
+
+case "${1:-}" in
+  add)                 shift; cmd_add    "$@" ;;
+  list|ls|status)      shift; cmd_list   "$@" ;;
+  remove|rm)           shift; cmd_remove "$@" ;;
+  help|-h|--help)      cmd_help ;;
+  *)                   cmd_help; exit 1 ;;
+esac

@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -33,25 +35,6 @@ func TestParseToolHosts(t *testing.T) {
 	}
 }
 
-func TestParseIncus(t *testing.T) {
-	data := []byte(`[
-	 {"name":"claude-1","status":"Running","state":{"network":{
-	   "docker0":{"addresses":[{"family":"inet","scope":"global","address":"172.17.0.1"}]},
-	   "enp5s0":{"addresses":[{"family":"inet6","scope":"global","address":"fd::1"},{"family":"inet","scope":"global","address":"10.0.0.5"}]}}}},
-	 {"name":"claude-2","status":"Stopped"},
-	 {"name":"other-1","status":"Running"},
-	 {"name":"claude-3","status":"Running","state":{"network":{}}}]`)
-	got, warnings, err := parseIncus(data, incusSource{Host: "box", User: "agent", Match: []string{"claude*"}}, "/k")
-	if err != nil || names(got) != "claude-1" || got[0].Dest != "10.0.0.5" || len(warnings) != 1 {
-		t.Fatalf("incus = %+v, %v, %v", got, warnings, err)
-	}
-	for _, want := range []string{"ProxyJump=box", "User=agent", "HostKeyAlias=claude-1", `UserKnownHostsFile="/k"`} {
-		if !slices.Contains(got[0].Opts, want) {
-			t.Errorf("options %v lack %s", got[0].Opts, want)
-		}
-	}
-}
-
 func TestSelectAndDedupe(t *testing.T) {
 	all := dedupe([]target{
 		{Name: "a", Source: "config", Dest: "a"},
@@ -72,6 +55,11 @@ func TestSSHArgsAndUnsafeDestinations(t *testing.T) {
 	args := sshArgs(target{Dest: "host", Opts: []string{"-i", "k"}}, "cmd", 100*time.Millisecond)
 	if !slices.Equal(args[len(args)-3:], []string{"--", "host", "cmd"}) || !slices.Contains(args, "ConnectTimeout=1") {
 		t.Errorf("args = %v", args)
+	}
+	for _, want := range []string{"ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("args %v lack %s", args, want)
+		}
 	}
 	for _, dest := range []string{"", "-oProxyCommand=x", "a b", "a,b"} {
 		if safeDest(dest) {
@@ -133,16 +121,82 @@ func TestRemoteCommand(t *testing.T) {
 }
 
 func TestLoadConfig(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.json")
-	if c, err := loadConfig(file); err != nil || !enabled(c.Herdr) {
+	dir := t.TempDir()
+	if c, err := loadConfig(dir); err != nil || !enabled(c.Discovery.Herdr) || c.Network != (network{ReuseSeconds: defaultReuseSeconds}) {
 		t.Errorf("missing file: %+v, %v", c, err)
 	}
-	writeFile(t, file, `{"herdr":false,"hosts":[{"name":"a"}]}`)
-	if c, err := loadConfig(file); err != nil || enabled(c.Herdr) || len(c.Hosts) != 1 {
+	old := filepath.Join(dir, "config.json")
+	writeFile(t, old, `{"herdr":false}`)
+	if _, err := loadConfig(dir); err == nil || !strings.Contains(err.Error(), "no longer read") {
+		t.Errorf("only config.json: error %v", err)
+	}
+	file := filepath.Join(dir, "config.toml")
+	writeFile(t, file, `
+[network]
+reuse_connections = true
+[[hosts]]
+name = "a"
+[[hosts]]
+name = "b"
+ssh = "me@b.example"
+[discovery]
+herdr = false
+`)
+	c, err := loadConfig(dir)
+	if err != nil || enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || !c.Network.ReuseConnections || len(c.Hosts) != 2 || c.Hosts[1].SSH != "me@b.example" {
 		t.Errorf("config: %+v, %v", c, err)
 	}
-	writeFile(t, file, `{"host":[]}`)
-	if _, err := loadConfig(file); err == nil {
-		t.Error("accepted a misspelled key")
+	for _, bad := range []string{
+		"herdr = false",                                                     // not under discovery
+		"reuse_connections = true", "[[network]]\nreuse_connections = true", // not under network, or a list
+		"[[host]]\nname = \"a\"",                                    // misspelled
+		"[[hosts]]\nname = \"a\"\nreuse_connections = true",         // in the wrong section
+		"[discovery]\nherdr = \"no\"", "{\"herdr\": false}", "x = ", // wrong type, JSON, broken
+	} {
+		writeFile(t, file, bad)
+		if c, err := loadConfig(dir); err == nil || c.Discovery.Herdr != nil || c.Hosts != nil {
+			t.Errorf("accepted %q: %+v, %v", bad, c, err)
+		}
+	}
+}
+
+// The example config must load as it is, with the defaults, and with every
+// example in it uncommented, when it must set every setting there is.
+func TestExampleConfig(t *testing.T) {
+	data, err := os.ReadFile("docs/config.toml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	load := func(text string) config {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, "config.toml"), text)
+		c, err := loadConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := load(string(data))
+	if !enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || c.Network != (network{ReuseSeconds: defaultReuseSeconds}) ||
+		len(c.Hosts) != 0 {
+		t.Errorf("as it is, the example changes a default: %+v", c)
+	}
+
+	c = load(regexp.MustCompile(`(?m)^#(\S)`).ReplaceAllString(string(data), "$1"))
+	if len(c.Hosts) != 2 {
+		t.Fatalf("uncommented: %+v", c)
+	}
+	for _, section := range []any{c.Discovery, c.Hosts[1]} {
+		for i, v := 0, reflect.ValueOf(section); i < v.NumField(); i++ {
+			if v.Field(i).IsZero() {
+				t.Errorf("the example doesn't show %T's %s", section, v.Type().Field(i).Name)
+			}
+		}
+	}
+	for i, n := 0, reflect.TypeOf(c.Network); i < n.NumField(); i++ {
+		if key := n.Field(i).Tag.Get("toml"); !strings.Contains(string(data), "\n"+key+" = ") {
+			t.Errorf("the example doesn't show %s", key)
+		}
 	}
 }

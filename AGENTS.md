@@ -10,13 +10,15 @@ does and how it's used.
   `main.go` is the entry point and `agents` listing, `procs.go` finds the processes, `claude.go` and
   `codex.go` read each agent's session state, `sessions.go`, `traces.go` and `live.go` are the
   `sessions`, `traces` and `live-traces` commands, `hosts.go`, `remote.go` and `remotetrace.go` reach
-  other machines over SSH, `filter.go` runs the jq filters, and `update.go` is `agls update`.
+  other machines over SSH, `filter.go` runs the jq filters, `update.go` is `agls update` and `agls version`, and
+  `releases.go` reads the builds of each update channel from GitHub.
 - `help.go` holds the text of `agls help`. Change it when a command or flag changes.
 - `docs/trace-recipes.md` is embedded in the binary (`agls jq`). Its headings keep the form
   `## "KEY" - DESCRIPTION`, and a test runs every recipe.
 - `utils/release/external/install.sh` is embedded in the binary (`agls update`) and fetched by URL by
   users, so don't move it.
 - `utils/release/internal/` and `bin/release_cli.sh` cut a release. `docs/releasing.md` has the steps.
+- `bin/wt` makes and removes git worktrees beside the repository (`bin/wt help`).
 - `utils/git_hooks/` holds the git hooks, `.golangci.yml` the lint rules, `.gitleaks.toml` the secret
   scan.
 
@@ -29,6 +31,7 @@ does and how it's used.
 | `make lint` | `golangci-lint run ./...` |
 | `make tools` | installs the pinned lint and secret-scan tools |
 | `make hooks` | points git at the hooks in `utils/git_hooks/` |
+| `bin/wt add <branch>` | makes a worktree for the branch at `../agls-<branch, camel-cased>` |
 
 Run `make test` and `make lint` before committing. The pre-push hook also runs `go vet`,
 `go test -race`, `go mod tidy -diff` and a secret scan.
@@ -49,3 +52,4 @@ Run `make test` and `make lint` before committing. The pre-push hook also runs `
   stays short: details go in `docs/reference.md`.
 - Commit messages follow `type(scope): what changed`, such as `fix(cli): sessions, skip empty
   transcripts`. Add a short body for anything not obvious, with how you tested it.
+

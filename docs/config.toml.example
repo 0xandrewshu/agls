@@ -1,0 +1,67 @@
+# Every agls setting. To use this file, copy it to ~/.config/agls/config.toml
+# (or $XDG_CONFIG_HOME/agls/config.toml) and change what you need.
+#
+# The file is optional, and so is each setting. The values below are the
+# defaults, and the lines starting with "#" and no space are examples to
+# uncomment. A misspelled or misplaced setting is a warning, and agls then
+# ignores the whole file and asks no other machines.
+
+# --- Other machines -----------------------------------------------------------
+
+# Machines to ask with -a. Repeat the block for each one, with a different name:
+# of two with the same name or destination, only the first is asked. These win
+# over the same machine found under [discovery].
+#
+#   name   shown in the MACHINE column, and given to "agls traces -H"
+#   ssh    the SSH destination, by default the name. Log in as the account that
+#          runs the agents. It can be an alias from ~/.ssh/config, such as for a
+#          VM behind a jump host.
+
+#[[hosts]]
+#name = "buildbox"
+
+#[[hosts]]
+#name = "laptop"
+#ssh = "me@laptop.example"
+
+# Where else to look for machines. Set one to false to turn it off.
+[discovery]
+
+# Machines saved and enabled in Herdr (https://herdr.dev). Skipped if the herdr
+# command isn't installed.
+herdr = true
+
+# Rex hosts that have an ssh:// endpoint. Skipped if the rex command isn't
+# installed.
+rex = true
+
+# --- Connections --------------------------------------------------------------
+
+[network]
+
+# Leave SSH connections open in the background, so that repeat runs of
+# "agls agents -a" don't log in again. Until a connection closes, anything
+# running as you can use it without your SSH key. More on that:
+# https://github.com/0xandrewshu/agls/blob/main/docs/reference.md#faster-repeat-runs
+reuse_connections = false
+
+# With reuse_connections, how many seconds a connection stays open with nothing
+# using it (ssh calls this ControlPersist). A whole number, at least 1. A new
+# value applies to connections opened from then on.
+reuse_connections_duration_seconds = 120
+
+# --- Updates ------------------------------------------------------------------
+
+[update]
+
+# Which builds "agls update" installs, and "agls version" compares with:
+# "release" (releases only), "rc" (also alpha, beta and rc builds) or "dev"
+# (also dev builds). Nothing updates by itself, whatever the channel.
+channel = "release"
+
+# The GitHub repositories, as owner/name, that the rc and dev channels' builds
+# come from, such as a private one: agls reads it with $GH_TOKEN, $GITHUB_TOKEN
+# or gh's login. Releases come only from agls's own repository. Default: agls's
+# own repository.
+#rc_repo = "acme/agls-dev"
+#dev_repo = "acme/agls-dev"

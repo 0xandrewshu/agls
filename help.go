@@ -14,8 +14,8 @@ Usage:
   ` + liveSyntax + `
 
 Other:
-  agls version
-  agls update
+  agls version [--list [CHANNEL]]
+  agls update [--version V]
   ` + recipesSyntax + `
   agls help
 
@@ -28,9 +28,12 @@ agls agents
 
   -a, --all-hosts
       Also ask the other machines, over SSH: those in the config file
-      (~/.config/agls/config.json), Herdr, Rex and Incus. The MACHINE column says
+      (~/.config/agls/config.toml), Herdr and Rex. The MACHINE column says
       where each agent is; "local" is this machine. A machine that fails is a
       warning on stderr; the exit status is non-zero only if none answered.
+      "reuse_connections = true" under [network] in the config file makes repeat
+      runs faster by leaving SSH connections open for 2 idle minutes, or
+      "reuse_connections_duration_seconds".
 
   -l, --all-columns
       Add the PID and MEM (resident memory) columns to the table. No effect on
@@ -56,7 +59,7 @@ agls agents
 
   -t, --timeout DURATION
       With -a, the longest to wait for each machine, such as 5s or 1m. Default
-      20s.
+      20s. A machine that can't be connected to within 5s is given up on sooner.
 
 agls sessions
 
@@ -149,10 +152,23 @@ agls jq
       Print every filter's full description and script.
 
 agls version
-  Prints this version and whether there is a newer release.
+  Prints this version and whether its update channel has a newer one.
+
+  --list [CHANNEL]
+      List each channel's builds instead, newest first, and the repository
+      they come from; or only CHANNEL's: release, rc or dev.
 
 agls update
-  Installs the latest release over this agls, if it is newer.
+  Installs the newest build of this machine's update channel over this agls,
+  if it is newer. The channel is "channel" under [update] in the config file:
+  "release" (the default), "rc" (also alpha, beta and rc builds) or "dev" (also
+  dev builds). The rc and dev builds can come from another repository, such as
+  a private one, named by "rc_repo" or "dev_repo" there; it's read with
+  $GH_TOKEN, $GITHUB_TOKEN or gh's login.
+
+  --version V
+      Install that build instead: an older one, or a prerelease such as
+      v0.3.0-rc.1, which comes from its channel's repository.
 
 jq itself doesn't need to be installed for -f, -k or -o.
 

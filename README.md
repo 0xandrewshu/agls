@@ -75,24 +75,26 @@ buildbox  claude  idle    1d03h   claude-opus-5-5  b81d24e6-70aa-4e0b-8a36-0c4be
 ### Other machines
 
 `-a` runs `agls` on each machine over SSH, so each needs `agls` installed and key login, as the
-account that runs the agents. List them in `~/.config/agls/config.json`:
+account that runs the agents. List them in `~/.config/agls/config.toml`:
 
-```json
-{
-  "hosts": [
-    {"name": "buildbox"},
-    {"name": "laptop", "ssh": "me@laptop.example"}
-  ]
-}
+```toml
+[[hosts]]
+name = "buildbox"
+
+[[hosts]]
+name = "laptop"
+ssh = "me@laptop.example"
 ```
 
-agls also finds machines from [Herdr](https://herdr.dev), Rex and Incus:
-[all settings](docs/reference.md#other-machines).
+It also finds machines saved in [Herdr](https://herdr.dev) and Rex.
+[docs/config.toml.example](docs/config.toml.example) describes every setting, and the
+[reference](docs/reference.md#other-machines) how agls reaches the machines.
 
 ## Security
 
-agls only reads, except for `agls update`, which replaces its own binary. Transcripts and command
-lines can hold secrets, so review output before you share it. See [SECURITY.md](SECURITY.md).
+agls only reads, except for `agls update`, which replaces its own binary. If you turn on
+`reuse_connections`, it also leaves SSH connections open between runs. Transcripts and command lines
+can hold secrets, so review output before you share it. See [SECURITY.md](SECURITY.md).
 
 ## Development
 

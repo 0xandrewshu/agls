@@ -1,8 +1,8 @@
 name: Release
 
-# Pushing a tag vX.Y.Z (or vX.Y.Z-rc.N, published as a prerelease) builds agls for every platform and
-# publishes a GitHub release, which utils/release/external/install.sh downloads from. How to cut one:
-# docs/releasing.md.
+# Pushing a tag vX.Y.Z builds agls for every platform and publishes a GitHub release, which
+# utils/release/external/install.sh downloads from. vX.Y.Z-rc.N (or alpha, beta, dev) publishes a
+# prerelease. How to cut one: docs/releasing.md.
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       id-token: write # signs the build provenance
       attestations: write # stores it
     steps:
-      # Full history: the next step checks that the tag is on main.
+      # Full history: the next step checks that the tag is on main, and Publish finds the last release.
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,13 +35,21 @@ jobs:
           persist-credentials: false
 
       - name: Check the tag
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          if [[ ! $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
-            echo "::error::The tag isn't vX.Y.Z or vX.Y.Z-rc.N."
+          if [[ ! $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(dev|alpha|beta|rc)\.[1-9][0-9]{0,8})?$ ]]; then
+            echo "::error::The tag isn't vX.Y.Z or vX.Y.Z-rc.N (or alpha, beta, dev)."
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::The tagged commit isn't on main."
+          # A dev build is internal, and may come from a branch that isn't merged, so a public repository
+          # never publishes one.
+          if [[ $GITHUB_REF_NAME == *-dev.* && $REPO_PRIVATE != true ]]; then
+            echo "::error::A dev build is published only in a private repository."
+            exit 1
+          fi
+          if [[ $GITHUB_REF_NAME != *-dev.* ]] && ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit isn't on main. Only a dev build's may be elsewhere."
             exit 1
           fi
 
@@ -71,10 +79,16 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/dist/*
 
+      # --prerelease keeps it from being GitHub's latest release, the one install.sh and agls update
+      # install by default. The notes start at the last full release, so that a release's don't start
+      # at its last rc.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
           if [[ $GITHUB_REF_NAME == *-* ]]; then flags+=(--prerelease); fi
+          previous=$(git tag --list 'v*' --merged "$GITHUB_SHA" --sort=-version:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' |
+            grep -Fxv "$GITHUB_REF_NAME" | sed -n 1p) || true
+          if [[ -n $previous ]]; then flags+=(--notes-start-tag "$previous"); fi
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --verify-tag --generate-notes "${flags[@]}"

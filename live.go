@@ -20,6 +20,10 @@ const (
 	// liveFilter answers "what has each agent been doing?" without any flags.
 	liveFilter = "full_agents,last_10"
 
+	// parallelTraces bounds how many transcripts are read at once. It's low as
+	// they can all be on one machine, whose sshd refuses logins beyond about 10.
+	parallelTraces = 8
+
 	liveSyntax = "agls live-traces [-a,--all-hosts] [-f,--filter-jq EXPR] [-t,--timeout 20s] " + formatSyntax + " [SESSION-ID...]"
 	liveHelp   = "Usage: " + liveSyntax + `
 
@@ -112,7 +116,7 @@ func liveTraces(args []string, stdout, stderr io.Writer) error {
 	var targets []target
 	if slices.ContainsFunc(sessions, func(s Session) bool { return s.Host != localName }) {
 		// A broken config was already reported by gather.
-		targets, _, _, _ = remoteTargets(ssh)
+		targets, _, _, _ = remoteTargets()
 	}
 	traces := readTraces(sessions, format, func(s Session) (io.Reader, error) {
 		if s.Host == localName {
@@ -167,7 +171,7 @@ func withIDs(sessions []Session, ids []string) ([]Session, error) {
 func readTraces(sessions []Session, format *gojq.Code, read func(Session) (io.Reader, error)) []LiveTrace {
 	traces := make([]LiveTrace, len(sessions))
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, parallelHosts)
+	slots := make(chan struct{}, parallelTraces)
 	for i, s := range sessions {
 		wg.Add(1)
 		go func() {

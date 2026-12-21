@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
-# Cuts an agls release: tags the tip of origin/main and pushes the tag once you confirm, which starts
-# release.yml. It returns then; with --wait it watches release.yml build and publish the release.
-# See docs/releasing.md.
+# Cuts an agls release: tags the tip of origin/main (or of --branch, for a dev build) and pushes the
+# tag once you confirm (or pass --yes), which starts release.yml. It returns then; with --wait it
+# watches release.yml build and publish the release. See docs/releasing.md.
 #
 # It never touches your working tree, branches or local tags, so it runs from any checkout. Needs
 # `gh`, logged in.
 #
-# Usage: bin/release_cli.sh [--wait] [vX.Y.Z | vX.Y.Z-rc.N]   (asks for the version if you leave it out)
+# Usage: bin/release_cli.sh [--branch NAME] [--yes] [--wait] [VERSION]   (asks for the version if you leave it out)
+#   VERSION    vX.Y.Z, higher than the last release; or a prerelease of it: vX.Y.Z-alpha.N, -beta.N,
+#              -rc.N, or -dev.N (an internal build). No agls installs a prerelease by itself.
+#   --branch   for a -dev.N version: the branch to build, merged or not, as it is on origin (default: main).
+#   --yes      publish without asking, for running headless. Needs the version.
+#   --wait     watch the release until it's published.
 #
-# A -rc.N tag publishes a prerelease. In the private repository (it has utils/public/PRIVATE), only
-# those can be tagged: a plain version is made in the public repository, from a copy of a prerelease.
+# In the private repository (it has utils/public/PRIVATE), only prereleases can be tagged: a plain
+# version is made in the public repository, from a copy of an rc.
 set -euo pipefail
 
-# As release.yml checks it: vX.Y.Z, or vX.Y.Z-rc.N for a prerelease.
-VERSION_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-RC_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+# As release.yml checks them, and agls reads them (versionRe in releases.go): a number has at most 9 digits.
+NUMBERS='v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'
+RELEASE_PATTERN="^$NUMBERS\$"
+VERSION_PATTERN="^$NUMBERS(-(dev|alpha|beta|rc)\.[1-9][0-9]{0,8})?\$"
+VERSION_HELP='vX.Y.Z, or vX.Y.Z-rc.N (or alpha, beta, dev): numbers without leading zeros, and N from 1'
 
 die() {
   echo "release: $*" >&2
@@ -23,7 +30,13 @@ die() {
 
 # highest: the highest of the vX.Y.Z lines on stdin, or nothing. Other lines are ignored.
 highest() {
-  { grep -E "$VERSION_PATTERN" || true; } | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | sed -n '$s/^/v/p'
+  { grep -E "$RELEASE_PATTERN" || true; } | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | sed -n '$s/^/v/p'
+}
+
+# highest_prerelease <vX.Y.Z> <stages>: the highest prerelease of that version on stdin whose stage is
+# in <stages>, such as 'alpha|beta|rc' (which sort in that order), or nothing.
+highest_prerelease() {
+  { grep -E "^${1//./\\.}-($2)\.[1-9][0-9]*$" || true; } | LC_ALL=C sort -t. -k3,3 -k4,4n | sed -n '$p'
 }
 
 # next_minor <vX.Y.Z>
@@ -33,6 +46,16 @@ next_minor() {
   echo "v$major.$((minor + 1)).0"
 }
 
+# tag_commit <tag>: the commit of origin's tag, fetched. It isn't read from FETCH_HEAD, which another
+# fetch in this checkout can replace.
+tag_commit() {
+  local object
+  object=$(git ls-remote --tags --refs origin "refs/tags/$1" | cut -f1)
+  [[ -n $object ]] || die "can't find $1 on origin"
+  git fetch --quiet --no-tags origin "refs/tags/$1" || die "can't fetch $1 from origin"
+  git rev-parse --verify --quiet "$object^{commit}" || die "can't read the commit of $1"
+}
+
 # release_run <tag> <sha>: the ID of the tag's release.yml run, or nothing if it hasn't started.
 release_run() {
   gh run list --workflow release.yml --event push --branch "$1" --commit "$2" --limit 1 \
@@ -40,69 +63,123 @@ release_run() {
 }
 
 usage() {
-  echo "usage: bin/release_cli.sh [--wait] [vX.Y.Z | vX.Y.Z-rc.N]" >&2
+  echo "usage: bin/release_cli.sh [--branch NAME] [--yes] [--wait] [vX.Y.Z | vX.Y.Z-rc.N]" >&2
   exit 2
 }
 
 main() {
-  local sha tags latest suggested version='' reply run='' wait=false arg
-  for arg in "$@"; do
-    case $arg in
+  local sha tags latest suggested base stage stages last since commits='' commit version='' branch=main
+  local reply run='' wait=false yes=false
+  while (($#)); do
+    case $1 in
       --wait) wait=true ;;
+      --yes) yes=true ;;
+      --branch | --branch=*)
+        if [[ $1 == --branch ]]; then
+          shift
+          (($#)) || usage
+        fi
+        branch=${1#--branch=}
+        [[ -n $branch && $branch != -* ]] || usage
+        ;;
       -* | '') usage ;;
       *)
         [[ -z $version ]] || usage
-        version=$arg
+        version=v${1#v}
+        [[ $version =~ $VERSION_PATTERN ]] || die "$version isn't $VERSION_HELP"
         ;;
     esac
+    shift
   done
+  if $yes && [[ -z $version ]]; then die "--yes needs the version"; fi
   cd "$(dirname "${BASH_SOURCE[0]}")/.."
   command -v gh >/dev/null || die "needs the GitHub CLI, gh"
   # Every gh call below uses the repo the tag is pushed to, not gh's default, which can differ.
   GH_REPO=$(git remote get-url --push origin)
   export GH_REPO
 
-  git fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
-  sha=$(git rev-parse origin/main)
+  git fetch --quiet --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+    die "can't fetch $branch from origin. Is it pushed?"
+  sha=$(git rev-parse "refs/remotes/origin/$branch")
 
   # The remote's tags, not the local ones, which can be stale or never pushed.
-  tags=$(git ls-remote --tags --refs origin)
-  latest=$(cut -d/ -f3- <<<"$tags" | highest)
+  tags=$(git ls-remote --tags --refs origin | cut -d/ -f3-)
+  latest=$(highest <<<"$tags")
   if [[ -n $latest ]]; then suggested=$(next_minor "$latest"); else suggested=v0.1.0; fi
+  [[ ! -e utils/public/PRIVATE ]] || suggested=$suggested-rc.1
 
   echo "Latest release tag: ${latest:-none}"
   if [[ -z $version ]]; then
     read -r -p "New version [$suggested]: " version || die "no version given"
     version=${version:-$suggested}
+    version=v${version#v}
+    [[ $version =~ $VERSION_PATTERN ]] || die "$version isn't $VERSION_HELP"
   fi
-  version=v${version#v}
-  [[ $version =~ $VERSION_PATTERN || $version =~ $RC_PATTERN ]] || die "$version isn't vX.Y.Z or vX.Y.Z-rc.N, such as $suggested"
-  # A prerelease is compared by the version it leads up to.
-  local base=${version%%-rc.*}
+  base=${version%%-*} # a prerelease of vX.Y.Z comes before vX.Y.Z, so it's too late once that's out
   if [[ $version == "$base" && -e utils/public/PRIVATE ]]; then
     die "this is the private repository: tag $base-rc.1 here, and make $base in the public one"
   fi
+  # A dev build may be of unreviewed code, so it's made only where it can be kept internal.
+  [[ $version != *-dev.* || -e utils/public/PRIVATE ]] ||
+    die "$version is a dev build, which is made only in the private repository (it has utils/public/PRIVATE)"
+  [[ $branch == main || $version == *-dev.* ]] ||
+    die "$version has to come from main. Only a dev build, such as $base-dev.1, can come from $branch"
   if [[ -n $latest ]] &&
     [[ $base == "$latest" || $(printf '%s\n' "$latest" "$base" | highest) != "$base" ]]; then
-    die "$base isn't higher than $latest"
+    die "$version isn't higher than $latest"
   fi
   [[ -z $(git ls-remote --tags --refs origin "refs/tags/$version") ]] || die "$version already exists"
 
+  # since: the release that this one must have new commits after. A prerelease's is the last one of its
+  # stage, so that the same commit can go on from alpha to beta, and from rc to the release.
+  since=$latest
+  if [[ $version != "$base" ]]; then
+    stage=${version#*-}
+    stage=${stage%.*}
+    stages='alpha|beta|rc'
+    [[ $stage != dev ]] || stages=dev # internal builds are numbered by themselves, also beside an alpha
+    last=$(highest_prerelease "$base" "$stages" <<<"$tags")
+    if [[ -n $last ]]; then
+      [[ $(printf '%s\n' "$last" "$version" | highest_prerelease "$base" "$stages") == "$version" ]] ||
+        die "$version isn't higher than $last"
+      [[ $last != "$base-$stage."* ]] || since=$last
+    fi
+  fi
+
+  # A dev build without the last release in it would be older than that release, and built by an old release.yml.
+  # A shallow checkout's history ends early, which would make that check fail for a branch that has it.
+  if [[ $branch != main && -n $latest && $(git rev-parse --is-shallow-repository) == true ]]; then
+    git fetch --quiet --no-tags --unshallow origin || die "this checkout is shallow, and fetching its full history failed"
+  fi
+  if [[ $branch != main && -n $latest ]]; then
+    commit=$(tag_commit "$latest")
+    git merge-base --is-ancestor "$commit" "$sha" ||
+      die "$branch doesn't have $latest in it. Rebase it onto origin/main and push it, then release again"
+  fi
+
+  if [[ -n $since ]]; then
+    commit=$(tag_commit "$since")
+    commits=$(git --no-pager log --oneline "$commit..$sha")
+    [[ -n $commits ]] || die "nothing to release: origin/$branch (${sha:0:7}) has no commits since $since"
+  fi
 
   echo
-  if [[ -n $latest ]]; then
-    git fetch --quiet --no-tags origin "refs/tags/$latest"
-    echo "Commits since $latest:"
-    git --no-pager log --oneline "FETCH_HEAD..$sha"
+  if [[ -n $since ]]; then
+    echo "Commits since $since:"
+    echo "$commits"
   else
     echo "First release, from:"
     git --no-pager log --oneline -1 "$sha"
   fi
   echo
-  read -r -p "Publish $version from ${sha:0:7}? [y/N] " reply || reply=''
-  if [[ ! $reply =~ ^[Yy]([Ee][Ss])?$ ]]; then
-    echo "Nothing pushed."
-    exit 1
+  if $yes; then
+    echo "Publishing $version from $branch at ${sha:0:7}."
+  else
+    read -r -p "Publish $version from $branch at ${sha:0:7}? [y/N] " reply || reply=''
+    if [[ ! $reply =~ ^[Yy]([Ee][Ss])?$ ]]; then
+      echo "Nothing pushed."
+      exit 1
+    fi
   fi
 
   # Straight to the remote, so a failed push leaves no local tag behind. --no-follow-tags: with

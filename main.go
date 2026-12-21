@@ -1,7 +1,8 @@
 // Command agls lists the Claude Code and Codex agents running on this machine
 // and on others it reaches over SSH. It runs on macOS or Linux. Listing and
 // tracing only read: ps, lsof, git, ssh to the other machines and the agents'
-// own state directories. Only `update` writes, by replacing the agls binary.
+// own state directories. Only `update` writes, by replacing the agls binary, and
+// reuse_connections, which keeps SSH sockets in agls's own config folder.
 package main
 
 import (

@@ -10,10 +10,11 @@ fixes.
 
 - It reads: `ps`, `lsof`, `git` and the Claude Code and Codex state folders on this machine. It
   doesn't write to them.
-- With `-a` or `traces -H`, it runs `ssh` to other machines, and runs `agls` there. It first
-  accepts a new host key of an Incus VM on first sight (`StrictHostKeyChecking=accept-new`, in its
-  own known-hosts file), so the first connection to a VM isn't protected against someone in the
-  middle. Other hosts use your own SSH configuration.
+- With `-a` or `traces -H`, it runs `ssh` to other machines, and runs `agls` there. It uses your own
+  SSH configuration, except that it never forwards your SSH agent, X11 or ports.
+- If you set `reuse_connections = true` under `[network]` (it's off by default), SSH connections stay
+  open in the background between runs, and anything running as you can use them without logging in
+  again. See [docs/reference.md](docs/reference.md#faster-repeat-runs).
 - `agls traces` and `live-traces` print whole conversations, including tool output, which can hold
   secrets. Review the output before you share it.
 - `agls update` downloads a release from GitHub and runs the installer built into agls over the
