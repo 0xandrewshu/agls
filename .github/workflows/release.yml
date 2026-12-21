@@ -81,7 +81,9 @@ jobs:
 
       # --prerelease keeps it from being GitHub's latest release, the one install.sh and agls update
       # install by default. The notes start at the last full release, so that a release's don't start
-      # at its last rc.
+      # at its last rc. A release's commit is the public copy made for it, whose message is
+      # "vX.Y.Z: <summary>" and its release notes: those become the page's title, and the notes above
+      # the generated ones.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,4 +93,9 @@ jobs:
           previous=$(git tag --list 'v*' --merged "$GITHUB_SHA" --sort=-version:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' |
             grep -Fxv "$GITHUB_REF_NAME" | sed -n 1p) || true
           if [[ -n $previous ]]; then flags+=(--notes-start-tag "$previous"); fi
+          subject=$(git log -1 --format=%s "$GITHUB_SHA")
+          if [[ $GITHUB_REF_NAME != *-* && $subject == "$GITHUB_REF_NAME: "* ]]; then
+            git log -1 --format=%b "$GITHUB_SHA" >"$RUNNER_TEMP/notes.md"
+            flags+=(--title "$subject" --notes-file "$RUNNER_TEMP/notes.md")
+          fi
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --verify-tag --generate-notes "${flags[@]}"

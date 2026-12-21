@@ -54,7 +54,7 @@ in, and asks before it pushes the tag, which is what publishes the release. It s
 version isn't higher than the last release, or `main` has no commits since then.
 
 In the private repository (it has `utils/public/PRIVATE`) only prereleases can be tagged: a plain
-version is made in the public one, from a copy of an rc (`utils/public/README.md`).
+version is made in the public one, from a copy of an rc.
 
 ### Prereleases
 
@@ -65,7 +65,7 @@ A prerelease puts a build on the machines you choose, while the others stay on t
 | `vX.Y.Z-dev.N` | An internal build, also of a branch that isn't merged, made only in the private repository. Numbered by itself, so one can also come after an alpha or an rc |
 | `vX.Y.Z-alpha.N` | Early: things are missing or will change |
 | `vX.Y.Z-beta.N` | Complete, and needs trying out |
-| `vX.Y.Z-rc.N` | Released as `vX.Y.Z` unless a problem turns up; the only kind `copy_release.sh` copies to the public repository |
+| `vX.Y.Z-rc.N` | Released as `vX.Y.Z` unless a problem turns up; the only kind copied to the public repository |
 
 ```sh
 bin/release_cli.sh v0.2.0-rc.1 --yes                  # from main
