@@ -7,12 +7,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 const (
@@ -52,14 +55,30 @@ func (u *updateConfig) check() error {
 	return nil
 }
 
-// updateSettings reads [update] from config.toml.
-func updateSettings() (updateConfig, error) {
+// updateSettings reads [update] from config.toml. Anything wrong elsewhere in the file is only a
+// warning: it can hold settings of a newer agls, and refusing them would block the very update that
+// brings it.
+func updateSettings(stderr io.Writer) (updateConfig, error) {
 	dir, err := configDir()
 	if err != nil {
 		return updateConfig{}, err
 	}
 	c, err := loadConfig(dir)
-	return c.Update, err
+	if err == nil {
+		return c.Update, nil
+	}
+	var only struct {
+		Update updateConfig `toml:"update"`
+	}
+	file := filepath.Join(dir, "config.toml")
+	if _, ferr := toml.DecodeFile(file, &only); ferr != nil && !errors.Is(ferr, fs.ErrNotExist) {
+		return updateConfig{}, fmt.Errorf("%s: %w", file, ferr)
+	}
+	if cerr := only.Update.check(); cerr != nil {
+		return updateConfig{}, fmt.Errorf("%s: %w", file, cerr)
+	}
+	_, _ = fmt.Fprintln(stderr, "agls: warning: using only what this agls knows of [update] in the config:", dash(err.Error()))
+	return only.Update, nil
 }
 
 // newestFor is the newest build that `agls update` installs on channel: the latest release, or the
@@ -128,7 +147,9 @@ const versionHelp = `Print the version and whether there is a newer one on this 
 
   agls version                   this agls's version, and the channel's newest build
   agls version --list [CHANNEL]  each channel's builds, newest first, and the repo they come
-                                 from; CHANNEL is release, rc or dev`
+                                 from; CHANNEL is release, rc or dev
+
+A config setting this agls doesn't know, such as a newer one's, is only a warning here.`
 
 // versionCommand prints this build's version and whether its channel has a newer one, or with
 // --list, each channel's builds. Failing to find out the newest is only a warning: the version
@@ -145,7 +166,7 @@ func versionCommand(args []string, stdout, stderr io.Writer) error {
 		return errors.New("version takes no arguments, besides a channel after --list")
 	}
 	if *list {
-		u, err := updateSettings()
+		u, err := updateSettings(stderr)
 		if err != nil {
 			return err
 		}
@@ -156,7 +177,7 @@ func versionCommand(args []string, stdout, stderr io.Writer) error {
 	if _, err := fmt.Fprintln(stdout, "agls", version); err != nil {
 		return err
 	}
-	u, err := updateSettings()
+	u, err := updateSettings(stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "agls: warning: couldn't check for a new version:", dash(err.Error()))
 		return nil
@@ -189,7 +210,8 @@ const updateHelp = `Install the newest build of this machine's update channel ov
   agls update --version V       that build, also an older one, or a prerelease such as
                                 v0.3.0-rc.1
 
-"agls version --list" lists each channel's builds.`
+"agls version --list" lists each channel's builds.
+A config setting this agls doesn't know, such as a newer one's, is only a warning here.`
 
 // update replaces this binary with the newest build of its channel, or a given one.
 func update(args []string, stdout, stderr io.Writer) error {
@@ -205,7 +227,7 @@ func update(args []string, stdout, stderr io.Writer) error {
 	if flags.NArg() > 0 {
 		return errors.New("update takes no arguments")
 	}
-	u, err := updateSettings()
+	u, err := updateSettings(stderr)
 	if err != nil {
 		return err
 	}

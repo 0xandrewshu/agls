@@ -14,24 +14,20 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// config is ~/.config/agls/config.toml: which other machines `agls agents` asks, and which builds
-// `agls update` installs.
+// config is ~/.config/agls/config.toml: which other machines `agls agents` asks, which builds
+// `agls update` installs, and whether `agls summary` may use a model.
 type config struct {
 	// AlwaysAllHosts is as if --all-hosts were given to each command that has it; default false.
 	AlwaysAllHosts bool `toml:"always_all_hosts"`
 
-	Network   network      `toml:"network"`
-	Hosts     []hostEntry  `toml:"hosts"`
-	Discovery discovery    `toml:"discovery"`
-	Update    updateConfig `toml:"update"`
-}
+	Hosts     []hostEntry   `toml:"hosts"`
+	Discovery discovery     `toml:"discovery"`
+	Update    updateConfig  `toml:"update"`
+	Summary   summaryConfig `toml:"summary"`
 
-// network is how to connect to the other machines.
-type network struct {
-	// ReuseConnections keeps SSH connections open between runs; default false.
-	ReuseConnections bool `toml:"reuse_connections"`
-	// ReuseSeconds is how long a kept connection stays open with nothing using it.
-	ReuseSeconds int32 `toml:"reuse_connections_duration_seconds"`
+	// removed names settings in the file that agls no longer has. An error would
+	// drop the file's machines over a setting that only made things faster.
+	removed []string
 }
 
 // discovery is where to look for machines that aren't listed under hosts.
@@ -68,7 +64,7 @@ func configDir() (string, error) {
 // none. Unknown keys are errors, so a typo can't silently drop machines, and so
 // is having only the config.json that releases up to v0.9.0 read.
 func loadConfig(dir string) (config, error) {
-	c := config{Network: network{ReuseSeconds: defaultReuseSeconds}}
+	var c config
 	file := filepath.Join(dir, "config.toml")
 	meta, err := toml.DecodeFile(file, &c)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -81,12 +77,15 @@ func loadConfig(dir string) (config, error) {
 	if err != nil {
 		return config{}, fmt.Errorf("%s: %w", file, err)
 	}
-	if unknown := meta.Undecoded(); len(unknown) > 0 {
-		return config{}, fmt.Errorf("%s: unknown setting %q", file, unknown[0].String())
-	}
-	// To ssh, 0 means forever.
-	if c.Network.ReuseSeconds < 1 {
-		return config{}, fmt.Errorf("%s: reuse_connections_duration_seconds must be at least 1", file)
+	for _, key := range meta.Undecoded() {
+		name := key.String()
+		switch strings.ToLower(name) { // the decoder ignores case too
+		case "network": // held only the next two
+		case "network.reuse_connections", "network.reuse_connections_duration_seconds":
+			c.removed = append(c.removed, name)
+		default:
+			return config{}, fmt.Errorf("%s: unknown setting %q", file, name)
+		}
 	}
 	if err := c.Update.check(); err != nil {
 		return config{}, fmt.Errorf("%s: %w", file, err)

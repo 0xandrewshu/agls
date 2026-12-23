@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,12 +15,21 @@ import (
 // a shell command there, so only a plain name is accepted. As with remoteCommand,
 // that machine mustn't go on to ask others. An agls before "agls trace" calls it
 // "agls traces", and one before --raw prints the file as it is without it.
-func remoteTraceCommand(id string) (string, error) {
+//
+// With a base filter's key, it prints that filter's records instead, which are a
+// small part of the file, but the whole file still if that agls is from before -k.
+func remoteTraceCommand(id, key string) (string, error) {
 	if !isPlainID(id) || strings.HasPrefix(id, "-") {
 		return "", fmt.Errorf("not a session ID: %q", id)
 	}
+	format, old := "--raw", ""
+	if key != "" {
+		format = "-k " + key
+		old = `*"agls traces "*--jq-output-filter-key*--all-hosts*|*"agls traces "*--all-hosts*--jq-output-filter-key*) ` +
+			`exec agls traces ` + format + ` --all-hosts=false ` + id + `;; `
+	}
 	return `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v agls >/dev/null || exit 127; ` +
-		`case $(agls --help 2>&1) in *"agls trace "*) exec agls trace --raw --all-hosts=false ` + id + `;; ` +
+		`case $(agls --help 2>&1) in *"agls trace "*) exec agls trace ` + format + ` --all-hosts=false ` + id + `;; ` + old +
 		`*"agls traces "*--raw*) exec agls traces --raw --all-hosts=false ` + id + `;; ` +
 		`*--all-hosts*) exec agls traces --all-hosts=false ` + id + `;; ` +
 		`*"agls traces "*) exec agls traces ` + id + `;; ` +
@@ -54,34 +64,44 @@ func hostOf(id string, sessions []SavedSession) (string, error) {
 
 // copyRemoteTrace streams a transcript from the machine with the given name.
 func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
-	if _, err := remoteTraceCommand(id); err != nil {
+	if _, err := remoteTraceCommand(id, ""); err != nil {
 		return err // before looking for the machine
 	}
 	t, warnings := namedTarget(host)
 	for _, w := range warnings {
 		_, _ = fmt.Fprintln(stderr, "agls: warning:", dash(w))
 	}
-	return fetchTrace(t, id, stdout)
+	return fetchTrace(t, id, "", 0, stdout)
 }
 
 // fetchTrace streams a transcript from another machine. Transcripts can be
 // large, so there is no overall deadline: SSH gives up if the machine goes quiet.
-func fetchTrace(t target, id string, stdout io.Writer) error {
-	command, err := remoteTraceCommand(id)
+// key is as for remoteTraceCommand. limit, if not 0, is a deadline after all, for a
+// command that shouldn't wait for one slow machine.
+func fetchTrace(t target, id, key string, limit time.Duration, stdout io.Writer) error {
+	command, err := remoteTraceCommand(id, key)
 	if err != nil {
 		return err
 	}
 	if !safeDest(t.Dest) {
 		return errors.New("bad SSH destination")
 	}
-	// Last, as ssh takes the first value it's given: a kept connection has its own.
 	t.Opts = append(slices.Clone(t.Opts), "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
-	cmd := exec.Command("ssh", sshArgs(t, command, connectTimeout)...) //nolint:gosec // G204: no local shell; destination and ID checked above
+	ctx := context.Background()
+	if limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, "ssh", sshArgs(t, command, connectTimeout)...) //nolint:gosec // G204: no local shell; destination and ID checked above
 	problem := &cappedBuffer{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, problem
 	cmd.WaitDelay = time.Second
 	// Not ignoreWaitDelay: a transcript that was cut off must not look complete.
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s: the transcript took over %s", dash(t.Name), limit)
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 127 {
 			return fmt.Errorf("%s: agls isn't installed there", dash(t.Name))

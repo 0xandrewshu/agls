@@ -124,7 +124,7 @@ func TestRemoteCommand(t *testing.T) {
 
 func TestLoadConfig(t *testing.T) {
 	dir := t.TempDir()
-	if c, err := loadConfig(dir); err != nil || !enabled(c.Discovery.Herdr) || c.Network != (network{ReuseSeconds: defaultReuseSeconds}) {
+	if c, err := loadConfig(dir); err != nil || !enabled(c.Discovery.Herdr) {
 		t.Errorf("missing file: %+v, %v", c, err)
 	}
 	old := filepath.Join(dir, "config.json")
@@ -137,6 +137,7 @@ func TestLoadConfig(t *testing.T) {
 always_all_hosts = true
 [network]
 reuse_connections = true
+reuse_connections_duration_seconds = 60
 [[hosts]]
 name = "a"
 [[hosts]]
@@ -146,12 +147,12 @@ ssh = "me@b.example"
 herdr = false
 `)
 	c, err := loadConfig(dir)
-	if err != nil || !c.AlwaysAllHosts || enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || !c.Network.ReuseConnections || len(c.Hosts) != 2 || c.Hosts[1].SSH != "me@b.example" {
+	if err != nil || !c.AlwaysAllHosts || enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || len(c.removed) != 2 || len(c.Hosts) != 2 || c.Hosts[1].SSH != "me@b.example" {
 		t.Errorf("config: %+v, %v", c, err)
 	}
 	for _, bad := range []string{
-		"herdr = false",                                                     // not under discovery
-		"reuse_connections = true", "[[network]]\nreuse_connections = true", // not under network, or a list
+		"herdr = false",                                     // not under discovery
+		"reuse_connections = true",                          // gone, and was never at the top
 		"[[host]]\nname = \"a\"",                            // misspelled
 		"[[hosts]]\nname = \"a\"\nreuse_connections = true", // in the wrong section
 		"[network]\nalways_all_hosts = true",
@@ -255,8 +256,8 @@ func TestExampleConfig(t *testing.T) {
 		return c
 	}
 	c := load(string(data))
-	if !enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || c.Network != (network{ReuseSeconds: defaultReuseSeconds}) ||
-		len(c.Hosts) != 0 || c.AlwaysAllHosts {
+	if !enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) ||
+		len(c.Hosts) != 0 || c.AlwaysAllHosts || c.Summary.EnableAI {
 		t.Errorf("as it is, the example changes a default: %+v", c)
 	}
 
@@ -274,10 +275,45 @@ func TestExampleConfig(t *testing.T) {
 	if !strings.Contains(string(data), "\nalways_all_hosts = ") {
 		t.Error("the example doesn't show always_all_hosts")
 	}
-	for i, n := 0, reflect.TypeOf(c.Network); i < n.NumField(); i++ {
-		if key := n.Field(i).Tag.Get("toml"); !strings.Contains(string(data), "\n"+key+" = ") {
-			t.Errorf("the example doesn't show %s", key)
-		}
+	if !strings.Contains(string(data), "\n[summary]\n") || !strings.Contains(string(data), "\nenable_ai = ") {
+		t.Error("the example doesn't show enable_ai")
+	}
+}
+
+// A setting that agls no longer has mustn't cost the user their machines.
+func TestRemovedSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	writeFile(t, filepath.Join(dir, "agls", "config.toml"),
+		"[network]\nreuse_connections = true\n[discovery]\nherdr = false\nrex = false\n[[hosts]]\nname = \"box\"\n")
+	targets, _, warnings, err := remoteTargets()
+	if err != nil || len(targets) != 1 || len(targets[0].Opts) != 0 {
+		t.Errorf("targets %+v, %v", targets, err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "network.reuse_connections") {
+		t.Errorf("warnings %q", warnings)
+	}
+}
+
+func TestRemovedSettingsIgnoreCase(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), "[NETWORK]\nReuse_Connections = true\n[[hosts]]\nname = \"box\"\n")
+	if c, err := loadConfig(dir); err != nil || len(c.Hosts) != 1 || !slices.Equal(c.removed, []string{"NETWORK.Reuse_Connections"}) {
+		t.Errorf("config %+v, %v", c, err)
+	}
+}
+
+// fetchTrace gives up on a machine that never finishes, if it has a limit.
+func TestFetchTraceLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "ssh"), "#!/bin/sh\nexec sleep 20\n")
+	if err := os.Chmod(filepath.Join(dir, "ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err := fetchTrace(target{Name: "box", Dest: "box"}, "abc-1", "", 50*time.Millisecond, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "took over 50ms") {
+		t.Errorf("error %v", err)
 	}
 }
 

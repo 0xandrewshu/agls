@@ -122,16 +122,7 @@ func liveTraces(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	traces := readTraces(sessions, format, func(s Session) (io.Reader, error) {
-		if s.Host == localName {
-			data, err := os.ReadFile(s.Transcript)
-			return bytes.NewReader(data), err
-		}
-		var data bytes.Buffer
-		// From the very machine that listed it, not one looked up again by name.
-		err := fetchTrace(selectTargets(targets, []string{s.Host})[0], s.SessionID, &data)
-		return &data, err
-	})
+	traces := readTraces(sessions, format, transcriptReader(targets, "", 0), func() {})
 
 	failed := 0
 	for _, t := range traces {
@@ -153,9 +144,25 @@ func liveTraces(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// transcriptReader returns how to read a session's transcript, here or on the
+// machine among targets that listed it. With a base filter's key, the other machine
+// applies that if its agls can; see remoteTraceCommand. limit is as for fetchTrace.
+func transcriptReader(targets []target, key string, limit time.Duration) func(Session) (io.Reader, error) {
+	return func(s Session) (io.Reader, error) {
+		if s.Host == localName {
+			data, err := os.ReadFile(s.Transcript)
+			return bytes.NewReader(data), err
+		}
+		var data bytes.Buffer
+		// From the very machine that listed it, not one looked up again by name.
+		err := fetchTrace(selectTargets(targets, []string{s.Host})[0], s.SessionID, key, limit, &data)
+		return &data, err
+	}
+}
+
 // readTraces reads and filters every session's transcript, several at a time,
-// and returns them in the same order.
-func readTraces(sessions []Session, format *gojq.Code, read func(Session) (io.Reader, error)) []LiveTrace {
+// and returns them in the same order. It calls done after each one.
+func readTraces(sessions []Session, format *gojq.Code, read func(Session) (io.Reader, error), done func()) []LiveTrace {
 	traces := make([]LiveTrace, len(sessions))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, parallelTraces)
@@ -165,6 +172,7 @@ func readTraces(sessions []Session, format *gojq.Code, read func(Session) (io.Re
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
+			defer done()
 			traces[i] = LiveTrace{
 				Host: s.Host, AgentCLI: s.AgentCLI, SessionID: s.SessionID, SessionMatch: s.SessionMatch,
 				Name: s.Name, Status: s.Status, Model: s.Model, PID: s.PID, ElapsedSecs: s.ElapsedSecs,

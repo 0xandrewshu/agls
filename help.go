@@ -12,8 +12,10 @@ Usage:
   ` + sessionsSyntax + `
   ` + tracesSyntax + `
   ` + liveSyntax + `
+  ` + summarySyntax + `
 
 Other:
+  ` + initSyntax + `
   agls version [--list [CHANNEL]]
   agls update [--version V]
   ` + recipesSyntax + `
@@ -35,8 +37,6 @@ agls agents
       non-zero only if none answered. "always_all_hosts = true" at the top of the config file
       makes -a the default for every command that has it, except with -c; -a=false then asks
       only this machine.
-      "reuse_connections = true" under [network] in the config file makes repeat runs faster by
-      leaving SSH connections open for 2 idle minutes, or "reuse_connections_duration_seconds".
 
   -H, --host HOST
       Ask only the machine HOST, over SSH, even with "always_all_hosts" on. HOST is a name from
@@ -187,6 +187,45 @@ agls live
   With -a or -H, each remote transcript is copied here whole and then filtered, so the other
   machines need only "trace".
 
+agls summary
+
+  Prints a few lines on each running agent on this machine: its state, project, machine,
+  branch, agent and when it was last active, then what it's doing. Those waiting for you come
+  first, and those at work last. For the conversations themselves, use "agls live".
+
+  With "enable_ai = true" under [summary] in the config file, a model writes them:
+    Doing   what the agent is working on, and how far it got
+    Needs   what it's waiting for you to decide, answer or do
+  It runs "claude", once for every few agents, with the haiku model and no tools, and uses its
+  login and quota. This sends the first turn and the last 3 of each conversation, Codex's too
+  and with long messages cut, to Anthropic. They can hold secrets.
+
+  Summaries are saved in summaries.json in agls's cache folder (~/.cache/agls, or on macOS
+  ~/Library/Caches/agls), which only you can read, and used again until the conversation
+  changes. Each run deletes those not used for a day. Delete the file to have all written anew.
+
+  Without the setting, which is the default, nothing is sent. It then says how to turn it on,
+  and quotes the conversation instead, as it also does if claude fails:
+    Asked   the user's last prompt
+    Said    the last line of the agent's reply to it
+
+  -j, --json
+      Print JSON instead, in the same order. Unknown values are absent:
+      {"generated_at_ms", "hosts": [{"name", "source", "ok", "error"}],
+       "sessions": [{"agent": {"host", "agent_cli", "model", "status", "pid", "elapsed_secs",
+                               "cwd", "project_name", "git_branch"},
+                     "session": {"session_id", "session_match", "name", "transcript_path",
+                                 "size_bytes", "modified_at_ms"},
+                     "state", "doing", "needs", "asked", "said", "error"}]}
+      "state" is the heading in lower case. "doing" and "needs" are there only if a model wrote
+      them, with "needs" empty if the agent needs nothing; otherwise "asked" and "said" are.
+        agls summary -j | jq -r '.sessions[] | select(.state == "waiting") | .needs'
+
+  -a, -H, -f, -t work as for agents. -f sees an agent as "agls agents --json" shows it, not as
+  the JSON above:
+    agls summary -a
+    agls summary -f '.status != "busy"'
+
 agls jq
 
   Lists the ready-made filters for -k in trace and live, with a key and a description for
@@ -204,8 +243,16 @@ agls jq
   -v, --verbose
       Print every filter's full description and script.
 
+agls init
+  Creates the config file, ~/.config/agls/config.toml (or under $XDG_CONFIG_HOME), from an
+  example with a comment on each setting. It asks whether you have remote machines, and whether
+  Claude may write summaries ("enable_ai"). For remote machines, it prints a prompt for an AI
+  agent to add them. Enter means no. Without a terminal it asks nothing and uses the defaults.
+  If the file already exists, it changes nothing and exits non-zero.
+
 agls version
   Prints this version and whether its update channel has a newer one.
+  A config setting this agls doesn't know, such as a newer one's, is only a warning here.
 
   --list [CHANNEL]
       List each channel's builds instead, newest first, and the repository they come from; or
@@ -217,6 +264,7 @@ agls update
   (also alpha, beta and rc builds) or "dev" (also dev builds). The rc and dev builds can come
   from another repository, such as a private one, named by "rc_repo" or "dev_repo" there; it's
   read with $GH_TOKEN, $GITHUB_TOKEN or gh's login.
+  A config setting this agls doesn't know, such as a newer one's, is only a warning here.
 
   --version V
       Install that build instead: an older one, or a prerelease such as v0.3.0-rc.1, which

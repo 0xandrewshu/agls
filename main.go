@@ -1,8 +1,10 @@
 // Command agls lists the Claude Code and Codex agents running on this machine
 // and on others it reaches over SSH. It runs on macOS or Linux. Listing and
 // tracing only read: ps, lsof, git, ssh to the other machines and the agents'
-// own state directories. Only `update` writes, by replacing the agls binary, and
-// reuse_connections, which keeps SSH sockets in agls's own config folder.
+// own state directories. Only `update` writes, by replacing the agls binary,
+// `init`, which creates the config file, and `summary`, which keeps its summaries
+// in agls's own cache folder. Only `summary` sends conversations anywhere, through
+// `claude`, if enable_ai is on.
 package main
 
 import (
@@ -68,7 +70,7 @@ func main() {
 		name = os.Args[1]
 	}
 	commands := map[string]func([]string, io.Writer, io.Writer) error{
-		"agents": listAgents, "sessions": listSessions, "trace": trace, "live": liveTraces,
+		"agents": listAgents, "sessions": listSessions, "trace": trace, "live": liveTraces, "summary": summary, "init": initConfig,
 		"version": versionCommand, "update": update,
 		"help": help, "jq": jqRecipes,
 		"traces": oldTraces,

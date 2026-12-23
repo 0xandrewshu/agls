@@ -42,20 +42,18 @@ herdr = true
 # installed.
 rex = true
 
-# --- Connections --------------------------------------------------------------
+# --- Summaries ----------------------------------------------------------------
 
-[network]
+[summary]
 
-# Leave SSH connections open in the background, so that repeat runs of
-# "agls agents -a" don't log in again. Until a connection closes, anything
-# running as you can use it without your SSH key. More on that:
-# https://github.com/0xandrewshu/agls/blob/main/docs/reference.md#faster-repeat-runs
-reuse_connections = false
-
-# With reuse_connections, how many seconds a connection stays open with nothing
-# using it (ssh calls this ControlPersist). A whole number, at least 1. A new
-# value applies to connections opened from then on.
-reuse_connections_duration_seconds = 120
+# Let a model write what "agls summary" prints. It sends an excerpt of each
+# running agent's conversation, Codex's too, to Anthropic through the "claude"
+# command, and uses its login and quota. Conversations can hold secrets. When
+# false, "agls summary" sends nothing and quotes each conversation instead.
+# Summaries are saved in agls's cache folder until a day after their last use.
+# First update every agls that reads this file: one from before this setting
+# ignores the whole file.
+enable_ai = false
 
 # --- Updates ------------------------------------------------------------------
 

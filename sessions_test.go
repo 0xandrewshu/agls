@@ -137,7 +137,11 @@ func fakeRemote(t *testing.T, command, help string) (string, int) {
 }
 
 func TestRemoteSessionAndTraceCommands(t *testing.T) {
-	trace, err := remoteTraceCommand("abc-1")
+	trace, err := remoteTraceCommand("abc-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, err := remoteTraceCommand("abc-1", defaultBase)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +155,9 @@ func TestRemoteSessionAndTraceCommands(t *testing.T) {
 		{"when it was traces", trace, "agls sessions [-r,--raw]\nagls traces [-a,--all-hosts] [-r,--raw]", "traces --raw --all-hosts=false abc-1", 0},
 		{"traces before --raw", trace, "agls sessions [-a,--all-hosts] [-r,--raw]\nagls traces [-a,--all-hosts]\nagls live", "traces --all-hosts=false abc-1", 0},
 		{"traces before --all-hosts", trace, "Usage: agls traces [SESSION-ID]", "traces abc-1", 0},
+		{"filtered", filtered, usage, "trace -k full_agents --all-hosts=false abc-1", 0},
+		{"filtered when it was traces", filtered, "agls traces [-a,--all-hosts] [-k,--jq-output-filter-key KEY]", "traces -k full_agents --all-hosts=false abc-1", 0},
+		{"traces before filters", filtered, "agls traces [-a,--all-hosts]", "traces --all-hosts=false abc-1", 0},
 		{"too old for sessions", sessionsCommand, "Usage: agls [--json]", "too old for sessions", 1},
 		{"too old for trace", trace, "Usage: agls [--json]", "too old for trace", 1},
 		{"not installed", sessionsCommand, "", "", 127},
@@ -161,7 +168,7 @@ func TestRemoteSessionAndTraceCommands(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"", "a b", "x';id;'", "$(id)", "-o"} {
-		if _, err := remoteTraceCommand(id); err == nil {
+		if _, err := remoteTraceCommand(id, ""); err == nil {
 			t.Errorf("accepted the ID %q", id)
 		}
 	}

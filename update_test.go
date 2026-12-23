@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,40 @@ func TestUpdateConfigCheck(t *testing.T) {
 	} {
 		if err := bad.check(); err == nil {
 			t.Errorf("%+v: no error", bad)
+		}
+	}
+}
+
+// A config with settings of a newer agls must not block the update to it.
+func TestUpdateSettings(t *testing.T) {
+	for _, c := range []struct {
+		name, config string
+		channel      string // "" for an error
+		warning      string
+	}{
+		{"no file", "", "release", ""},
+		{"all known", "[update]\nchannel = \"dev\"\ndev_repo = \"acme/agls\"\n[summary]\nenable_ai = true", "dev", ""},
+		{"a new section", "[future]\nx = 1\n[update]\nchannel = \"dev\"\ndev_repo = \"acme/agls\"", "dev", `"future"`},
+		{"a new setting in update", "[update]\nchannel = \"rc\"\nmirror = \"x\"", "rc", "mirror"},
+		{"a new type elsewhere", "always_all_hosts = \"yes\"\n[update]\nchannel = \"rc\"", "rc", "always_all_hosts"},
+		{"a bad channel", "[future]\nx = 1\n[update]\nchannel = \"nope\"", "", ""},
+		{"not TOML", "[update\nchannel", "", ""},
+	} {
+		dir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", dir)
+		if c.config != "" {
+			writeFile(t, filepath.Join(dir, "agls", "config.toml"), c.config)
+		}
+		var errs bytes.Buffer
+		u, err := updateSettings(&errs)
+		if (err != nil) != (c.channel == "") || u.Channel != c.channel {
+			t.Errorf("%s: %+v, %v", c.name, u, err)
+		}
+		if u.Channel == "dev" && u.DevRepo != "acme/agls" {
+			t.Errorf("%s: dev repo %q", c.name, u.DevRepo)
+		}
+		if (errs.Len() > 0) != (c.warning != "") || !strings.Contains(errs.String(), c.warning) {
+			t.Errorf("%s: warning %q, want %q", c.name, &errs, c.warning)
 		}
 	}
 }

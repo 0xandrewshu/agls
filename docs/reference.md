@@ -23,8 +23,15 @@ Machines come from, in order of precedence (duplicates are asked once):
 ### Config file
 
 The config file is optional: `~/.config/agls/config.toml` (or under `$XDG_CONFIG_HOME`).
-[config.toml.example](config.toml.example) describes every setting and its default, and can be copied
-as a starting point.
+[config.toml.example](config.toml.example) describes every setting and its default.
+
+`agls init` creates the file from that example, without the update channels, which only those who try out
+prereleases need. It asks two questions, where Enter means no:
+
+1. Do you have remote machines? If so, it ends with a prompt that you can give an AI agent to add them.
+2. May Claude write [summaries](#summaries)? Codex can't yet.
+
+Without a terminal it asks nothing and uses the defaults. It never changes a file that's already there.
 
 #### Moving from config.json
 
@@ -55,7 +62,7 @@ The `incus` setting is gone: list those VMs under `hosts`, with any jump host se
 ### Always asking every machine
 
 With this at the top of the config file, above any `[section]`, agls acts as if `-a` were given to
-`agents`, `sessions`, `trace` and `live`:
+`agents`, `sessions`, `trace`, `live` and `summary`:
 
 ```toml
 always_all_hosts = true
@@ -74,34 +81,18 @@ always_all_hosts = true
   terminal, as exactly `agls agents --json`, `agls sessions --json` or `agls traces SESSION-ID`, it
   ignores the setting and says so on stderr. If that's your own script, add `-a`.
 - **Before going back to an older agls,** remove the line, even if it's `false`. The older one ignores
-  the whole file over it, so it asks no other machines, and its `agls update` stops with an error.
+  the whole file over it, so it asks no other machines, and up to v0.11.0 its `agls update` stops with an
+  error.
 
-### Faster repeat runs
+### Connections
 
-Most of the time `agls agents -a` takes is spent logging in to each machine (`live -a` spends
-it copying transcripts, so it gains little). With this in the config file, agls leaves its SSH
-connections open, and the next run uses them:
+Most of the time `agls agents -a` takes is spent logging in to each machine, about half a second. agls
+closes its connections when it's done.
 
-```toml
-[network]
-reuse_connections = true
-```
-
-- One idle `ssh` process per machine stays in the background, until nothing has used it for 2
-  minutes, or `reuse_connections_duration_seconds`. Regular use keeps it open.
-- Their sockets are in `~/.config/agls/ssh`, which only your account can open. Until a connection
-  closes, anything running as you, or as root, can run commands on that machine through it, even if
-  your SSH key normally asks for a passphrase, a touch or a confirmation.
-- Removing your key from a machine doesn't close a connection that's already open.
-- If the network drops or this machine sleeps, the next run can take about 15 seconds longer, while
-  ssh notices the dead connections and logs in again. With a shorter `--timeout`, it reports those
-  machines as failed instead.
-
-To close them all now:
-
-```sh
-for s in "${XDG_CONFIG_HOME:-$HOME/.config}"/agls/ssh/*; do ssh -S "$s" -O exit x; done
-```
+The settings `reuse_connections` and `reuse_connections_duration_seconds` under `[network]`, which kept
+them open between runs, are gone: any program running as you could use an open connection without your
+SSH key. A config file that still has them works, with a warning. Remove them, and the empty folder
+`~/.config/agls/ssh`.
 
 ### Failures
 
@@ -116,7 +107,7 @@ the file as it is. `agls traces`, its name in older releases, still works, and o
 ask this one for a file. They can't say that they want the file as it is, so over SSH without a terminal,
 exactly `agls traces SESSION-ID` (or with `--all-hosts=false`) prints it and says so on stderr.
 
-`-H HOST` on `agents`, `sessions`, `trace` and `live` goes straight to one machine and leaves out this one. A
+`-H HOST` on `agents`, `sessions`, `trace`, `live` and `summary` goes straight to one machine and leaves out this one. A
 name no source knows is used as an SSH destination, even if the config file can't be read.
 
 ## Tables
@@ -196,6 +187,93 @@ agls agents -a -f '.host != "local"'     # other machines only
 agls agents -f '(.model // "") | startswith("claude-")'
 ```
 
+## Summaries
+
+`agls summary` prints a few lines per running agent, those waiting for you first:
+
+```console
+$ agls summary
+2 agents: 1 waiting, 1 working
+
+WAITING  api · local · fix/login · claude · last active 6m ago
+  Doing  Fixing the login redirect loop; tests pass
+  Needs  Pick whether old sessions are kept or signed out
+
+WORKING  docs-site · local · main · codex · last active 8s ago
+  Doing  Replacing the search index
+```
+
+That is with a model, which is off by default. To turn it on:
+
+```toml
+[summary]
+enable_ai = true
+```
+
+- **What it sends:** for each running agent, its machine's name, status, project and branch, and the first turn and last
+  3 of its conversation, with long messages cut. Tool calls and their results are left out. It goes to
+  Anthropic, also for Codex agents and those on other machines, and isn't checked for secrets.
+- **How:** several runs of `claude -p` at once, each for about 5 agents, with the `haiku` model, no tools and no saved session.
+  It uses that command's login and quota, or an API key if you've set one up. It needs a Claude Code that
+  has `--safe-mode`.
+- **As JSON:** `agls summary --json` prints the same agents in the same order (see
+  [below](#summaries-as-json)).
+- **Saved summaries:** each is kept in `~/.cache/agls/summaries.json` (`$XDG_CACHE_HOME/agls`, or
+  `~/Library/Caches/agls` on macOS), which only your account can read. It's used again until that
+  conversation, or the agent's status or branch, changes. Each run of `agls summary` deletes those not
+  used for a day, also with `enable_ai` off. To have them all written anew, delete the file.
+- **Off, or if `claude` fails,** the lines are `Asked`, your last prompt, and `Said`, the last line of the
+  agent's reply to it. An agent waiting for an answer then shows as `IDLE`, like one that's done.
+- **On a terminal,** a line on stderr shows how far it is, and the headings have colors, unless
+  `$NO_COLOR` is set. The time goes from green, for the last 5 minutes, to grey, for over a day ago.
+- **"Last active"** is when the transcript was last written to, as in `agls sessions`. It's left out if it
+  isn't known.
+- **Time:** mostly the model writing: about 3 seconds for 20 agents with
+  something new. Other machines filter their
+  transcripts before sending them, if their agls has `-k`; an older one sends whole files, which is
+  slower. A transcript that takes over 30 seconds is given up on, and its agent listed with a note.
+- **A summary can be wrong.** Check with `agls trace` before acting on one.
+- **Update every agls that reads the config file first.** One from before this setting ignores the whole
+  file over it, machines included.
+
+### Summaries as JSON
+
+`agls summary --json` prints one entry per running agent, in the document that `agls agents --json` uses:
+
+```json
+{
+  "generated_at_ms": 1700000000000,
+  "hosts": [{"name": "local", "source": "local", "ok": true}],
+  "sessions": [
+    {
+      "agent": {
+        "host": "local", "agent_cli": "claude", "model": "claude-opus-5-6", "status": "idle",
+        "pid": 4242, "elapsed_secs": 7500,
+        "cwd": "/work/api", "project_name": "api", "git_branch": "fix/login"
+      },
+      "session": {
+        "session_id": "3f0c7a52-1b7e-4c1d-9a53-6f2f0f9f2d11",
+        "transcript_path": "/state/3f0c7a52-1b7e-4c1d-9a53-6f2f0f9f2d11.jsonl",
+        "size_bytes": 482113,
+        "modified_at_ms": 1699999640000
+      },
+      "state": "waiting",
+      "doing": "Fixing the login redirect loop; tests pass",
+      "needs": "Pick whether old sessions are kept or signed out"
+    }
+  ]
+}
+```
+
+- **Fields** mean the same as [above](#json-output), and values that aren't known are omitted.
+  `size_bytes` is the whole transcript file.
+- **`state`** is the heading in lower case, such as `waiting`, `idle` or `working`; `status` is what the
+  agent itself records.
+- **`doing` and `needs`** are there only if a model wrote them, and `needs` is `""` if the agent needs
+  nothing. Otherwise `asked` and `said` are there instead, once there are messages.
+- **`error`** says why a conversation couldn't be read.
+- `-f` sees each agent as `agls agents --json` shows it, so `.status`, not `.agent.status`.
+
 ## Where session data comes from
 
 Finding agents requires `ps`, plus `lsof` on macOS. `git` is used for branch names if present.
@@ -262,5 +340,8 @@ rc_repo = "acme/agls-dev"   # where the prereleases are tried, such as a private
   and installs nothing, also when a newer release is out. `agls version` warns, and still says
   whether a newer release is out, without suggesting `agls update`.
 - **Nothing updates by itself:** agls changes only with `agls update`.
+- **A setting that this agls doesn't know,** such as one of a newer agls, is only a warning to `agls update`
+  and `agls version`. Up to v0.11.0 it stops `agls update`: take the setting out for the update, or run the
+  [installer](releasing.md#install-options), which doesn't read the config file.
 - **An agls from before channels** doesn't know `[update]`, warns that it's an unknown setting, and
   ignores the whole config file, machines included. Update every agls that reads the file first.

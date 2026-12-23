@@ -181,7 +181,7 @@ func agentKind(p proc) string {
 func findAgents(procs map[int]proc) []agent {
 	kinds := map[int]string{}
 	for pid, p := range procs {
-		if kind := agentKind(p); kind != "" {
+		if kind := agentKind(p); kind != "" && !summarizes(procs, p) {
 			kinds[pid] = kind
 		}
 	}
@@ -200,6 +200,24 @@ func findAgents(procs map[int]proc) []agent {
 	}
 	slices.SortFunc(agents, func(a, b agent) int { return a.proc.PID - b.proc.PID })
 	return agents
+}
+
+// summarizes reports whether p was started by `agls summary` to write its
+// summaries, rather than by the user. claude can overwrite its own command line,
+// so this goes by the processes above it.
+func summarizes(procs map[int]proc, p proc) bool {
+	for range 5 { // a launcher or two at most
+		parent, ok := procs[p.PPID]
+		if !ok {
+			return false
+		}
+		argv := strings.Fields(parent.Command)
+		if len(argv) > 1 && filepath.Base(argv[0]) == "agls" && argv[1] == "summary" {
+			return true
+		}
+		p = parent
+	}
+	return false
 }
 
 // isNodeLauncher keeps a real agent that spawned another one (an agent running

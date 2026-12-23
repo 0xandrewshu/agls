@@ -27,7 +27,7 @@ func TestReadTraces(t *testing.T) {
 			return nil, errors.New("connection refused")
 		}
 		return strings.NewReader(`{"type":"user","origin":{"kind":"human"},"message":{"content":"hi <b>"}}` + "\n"), nil
-	})
+	}, func() {})
 	if len(got) != 3 || len(got[0].Trace) != 1 || string(got[0].Trace[0]) != `{"role":"user","text":"hi <b>","turn":1}` || got[0].Error != "" {
 		t.Fatalf("got %+v", got)
 	}

@@ -64,7 +64,9 @@ $ agls agents -a
 | Get its raw transcript | `agls trace -r SESSION-ID` |
 | See what every running agent is doing (last 10 turns), as JSON | `agls live` |
 | See more turns, or only the user's prompts | `agls live -k last_20`, `agls live -k user,last_20` |
+| See what each agent is doing and needs from you, in a few lines | `agls summary` |
 | List the ready-made filters for `-k` | `agls jq` |
+| Create a config file | `agls init` |
 | Update agls | `agls update` |
 
 `agls help` describes every command and flag.
@@ -73,8 +75,10 @@ $ agls agents -a
 
 - Ask an agent for a summary: "Run `agls live -k full_agents,last_5` to summarize what
   we've been working on." Each entry also includes metadata (eg trace filepath) for additional processing.
-- `-a` and `-H` also work with `sessions`, `trace` and `live`, and `-j` prints JSON from `agents`
-  and `sessions`.
+- `agls summary` quotes each conversation. To have a model summarize them, set `enable_ai = true` under
+  `[summary]` in the config file; that [sends excerpts to Anthropic](docs/reference.md#summaries).
+- `-a` and `-H` also work with `sessions`, `trace`, `live` and `summary`, and `-j` prints JSON from
+  `agents`, `sessions` and `summary`.
 - `-f` takes any [jq](https://jqlang.org) expression on the [JSON fields](docs/reference.md#json-output).
   You don't need jq installed.
 - If you find it helpful, consider putting it in your `AGENTS.md`
@@ -82,7 +86,8 @@ $ agls agents -a
 ### Other machines
 
 `-a` runs `agls` on each machine over SSH, so each needs `agls` installed and key login, as the
-account that runs the agents. List them in `~/.config/agls/config.toml`:
+account that runs the agents. `agls init` creates the config file, `~/.config/agls/config.toml`, and prints
+a prompt for an AI agent to add your machines to it. Or list them yourself:
 
 ```toml
 [[hosts]]
@@ -101,9 +106,10 @@ It also finds machines saved in [Herdr](https://herdr.dev) and Rex.
 
 ## Security
 
-agls only reads, except for `agls update`, which replaces its own binary. If you turn on
-`reuse_connections`, it also leaves SSH connections open between runs. Transcripts and command lines
-can hold secrets, so review output before you share it. See [SECURITY.md](SECURITY.md).
+agls only reads, except for `agls update`, which replaces its own binary, and `agls init`, which creates
+its config file. If you turn on `enable_ai`, `agls summary` sends excerpts of conversations to Anthropic,
+and saves the summaries for a day. Transcripts and command lines can hold secrets, so review output before
+you share it. See [SECURITY.md](SECURITY.md).
 
 ## Development
 

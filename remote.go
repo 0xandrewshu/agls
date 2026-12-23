@@ -83,8 +83,12 @@ Usage:
       print what each running agent has been doing, as JSON. Default format:
       -k ` + liveFilter + ` (the last 10 turns)
 
+  ` + summarySyntax + `
+      print a few lines on what each running agent is doing and what it needs from you
+
 Other:
   agls traces    the old name of agls trace
+  agls init      create the config file, after a few questions
   agls version   print this version and whether there is a newer one
   agls update    install the latest release, if newer
   agls jq        list the ready-made filters for -k
@@ -171,7 +175,8 @@ func newSSHRunner(timeout time.Duration) sshRunner {
 }
 
 // ignoreWaitDelay drops the error for ssh having succeeded while something it
-// left behind, such as a kept connection, still holds its output open. Only for
+// left behind, such as a connection that the user's own SSH
+// configuration keeps open, still holds its output open. Only for
 // replies in JSON, where one that was cut off doesn't parse.
 func ignoreWaitDelay(err error) error {
 	if errors.Is(err, exec.ErrWaitDelay) {
@@ -541,17 +546,9 @@ func remoteTargets() ([]target, []hostStatus, []string, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var warnings []string
-	targets, failed, notes := discover(c)
-	if c.Network.ReuseConnections {
-		sockets, err := socketFolder(dir)
-		if err != nil {
-			warnings = append(warnings, "not reusing connections: "+err.Error())
-		} else {
-			for i, t := range targets {
-				targets[i] = reuseConnection(t, sockets, c.Network.ReuseSeconds)
-			}
-		}
+	targets, failed, warnings := discover(c)
+	for _, name := range c.removed {
+		warnings = append(warnings, name+" in config.toml no longer does anything; remove it")
 	}
-	return targets, failed, append(warnings, notes...), nil
+	return targets, failed, warnings, nil
 }

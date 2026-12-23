@@ -13,11 +13,14 @@ fixes.
 - With `-a` (or `always_all_hosts` in the config) or `-H`, it runs `ssh` to other machines, and
   runs `agls` there. It uses your own SSH configuration, except that it never forwards your SSH
   agent, X11 or ports.
-- If you set `reuse_connections = true` under `[network]` (it's off by default), SSH connections stay
-  open in the background between runs, and anything running as you can use them without logging in
-  again. See [docs/reference.md](docs/reference.md#faster-repeat-runs).
 - `agls trace` and `live` print whole conversations, including tool output, which can hold
   secrets. Review the output before you share it.
+- `agls summary` sends nothing by default. If you set `enable_ai = true` under `[summary]`, it sends an
+  excerpt of each running agent's conversation, Codex's and other machines' (`-a`, `-H`) included, to
+  Anthropic through your `claude` command. Excerpts aren't checked for secrets. `claude` runs without tools,
+  so text in a conversation can mislead a summary but not run anything. The summaries, not the
+  conversations, are saved in agls's cache folder in a file only your account can read. `agls summary`
+  deletes those not used for a day, the next time it runs.
 - `agls update` downloads a release from GitHub and runs the installer built into agls over the
   running binary. The installer checks the archive's SHA-256 against the release's `checksums.txt`.
   That catches a damaged download, but not a release replaced by someone who can write to the
