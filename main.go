@@ -6,6 +6,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -66,9 +68,10 @@ func main() {
 		name = os.Args[1]
 	}
 	commands := map[string]func([]string, io.Writer, io.Writer) error{
-		"agents": listAgents, "sessions": listSessions, "traces": traces, "live-traces": liveTraces,
+		"agents": listAgents, "sessions": listSessions, "trace": trace, "live": liveTraces,
 		"version": versionCommand, "update": update,
 		"help": help, "jq": jqRecipes,
+		"traces": oldTraces,
 	}
 	command, ok := commands[name]
 	switch {
@@ -99,9 +102,16 @@ func main() {
 // collect finds agent processes and fills in what each one's state files say.
 // Warnings report missing information that doesn't prevent listing the agents.
 func collect(now time.Time) ([]Session, []string, error) {
+	sessions, warnings, _, err := collectAgents(now)
+	return sessions, warnings, err
+}
+
+// collectAgents is collect, and also returns why running Codex agents may have
+// no session ID: only their open files say which session each one has.
+func collectAgents(now time.Time) (sessions []Session, warnings []string, codexErr, err error) {
 	procs, err := listProcs()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	agents := findAgents(procs)
 	pids := make([]int, len(agents))
@@ -109,10 +119,12 @@ func collect(now time.Time) ([]Session, []string, error) {
 		pids[i] = a.proc.PID
 	}
 
-	var warnings []string
 	files, err := openFiles(pids)
 	if err != nil {
 		warnings = append(warnings, "working directories and Codex sessions unavailable: "+err.Error())
+		if slices.ContainsFunc(agents, func(a agent) bool { return a.cli == "codex" }) {
+			codexErr = err
+		}
 	}
 
 	home, err := os.UserHomeDir()
@@ -121,7 +133,7 @@ func collect(now time.Time) ([]Session, []string, error) {
 	}
 	claudeRoot := envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 
-	sessions := make([]Session, 0, len(agents))
+	sessions = make([]Session, 0, len(agents))
 	var threads []codexThread
 	hosts := map[int]Session{}
 	for _, a := range agents {
@@ -154,7 +166,7 @@ func collect(now time.Time) ([]Session, []string, error) {
 	}
 	sessions = addCodexServerSessions(sessions, hosts, threads)
 	addProjects(sessions)
-	return sessions, warnings, nil
+	return sessions, warnings, codexErr, nil
 }
 
 // addCodexServerSessions attaches server-held sessions to their terminals and
@@ -200,7 +212,8 @@ func envOr(key, fallback string) string {
 const localName = "local"
 
 const (
-	fullHelp = "add the PID and MEM columns to the table"
+	fullHelp = "add the PID, UPTIME, MEM and MODEL columns to the table"
+	rawHelp  = "show full paths, and times and sizes as plain numbers"
 	jsonHelp = "print JSON instead of a table"
 	noMatch  = "No agents match the filter."
 )
@@ -219,35 +232,57 @@ func boolFlag(flags *flag.FlagSet, long, short, help string) *bool {
 	return value
 }
 
-func printTable(w io.Writer, sessions []Session, full bool) error {
+// sortAgents groups by machine, then sorts by working directory. Agents in the
+// same one are in order of session ID, then PID, so that the order is stable.
+func sortAgents(sessions []Session) {
+	slices.SortStableFunc(sessions, func(a, b Session) int {
+		return cmp.Or(
+			compareMachines(a.Host, b.Host),
+			compareKnown(a.CWD, b.CWD),
+			compareKnown(a.SessionID, b.SessionID),
+			cmp.Compare(a.PID, b.PID),
+		)
+	})
+}
+
+func printTable(w io.Writer, sessions []Session, full, raw bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	// tabwriter buffers, so write errors surface from Flush.
-	_, _ = fmt.Fprintln(tw, strings.Join(tableHeader(full), "\t"))
-	for _, s := range sessions {
-		_, _ = fmt.Fprintln(tw, strings.Join(tableRow(s, full), "\t"))
+	_, _ = fmt.Fprintln(tw, strings.Join(tableHeader(full, raw), "\t"))
+	home := userHome()
+	for i, s := range sessions {
+		_, _ = fmt.Fprintln(tw, strings.Join(tableRow(i+1, s, home, full, raw), "\t"))
 	}
 	return tw.Flush()
 }
 
-func tableHeader(full bool) []string {
-	return columns(full, "MACHINE", "AGENT", "PID", "STATUS", "UPTIME", "MEM", "MODEL", "SESSION ID", "BRANCH", "CWD")
+func tableHeader(full, raw bool) []string {
+	up := "UPTIME"
+	if raw {
+		up = "UPTIME (s)"
+	}
+	return columns(full, "#", "MACHINE", "AGENT", "PID", "STATUS", up, "MEM", "MODEL", "SESSION ID", "BRANCH", "CWD")
 }
 
-func tableRow(s Session, full bool) []string {
+func tableRow(number int, s Session, home string, full, raw bool) []string {
+	up, cwd := uptime(s.ElapsedSecs), tablePath(s.CWD, home)
+	if raw {
+		up, cwd = strconv.FormatInt(s.ElapsedSecs, 10), s.CWD
+	}
 	machine := s.Host
 	if machine == "" {
 		machine = localName
 	}
-	return columns(full, dash(machine), dash(s.AgentCLI), strconv.Itoa(s.PID), dash(s.Status), uptime(s.ElapsedSecs),
-		fmt.Sprintf("%dM", s.MemMB), dash(s.Model), dash(s.SessionID), dash(s.GitBranch), dash(s.CWD))
+	return columns(full, strconv.Itoa(number), dash(machine), dash(s.AgentCLI), strconv.Itoa(s.PID), dash(s.Status),
+		up, fmt.Sprintf("%dM", s.MemMB), dash(s.Model), dash(s.SessionID), dash(s.GitBranch), dash(cwd))
 }
 
-// columns takes every cell and, unless full, drops PID and MEM.
-func columns(full bool, machine, agent, pid, status, up, mem, model, id, branch, cwd string) []string {
+// columns takes every cell and, unless full, drops PID, UPTIME, MEM and MODEL.
+func columns(full bool, number, machine, agent, pid, status, up, mem, model, id, branch, cwd string) []string {
 	if full {
-		return []string{machine, agent, pid, status, up, mem, model, id, branch, cwd}
+		return []string{number, machine, agent, pid, status, up, mem, model, id, branch, cwd}
 	}
-	return []string{machine, agent, status, up, model, id, branch, cwd}
+	return []string{number, machine, agent, status, id, branch, cwd}
 }
 
 // dash fills empty cells and strips control characters, so a hostile branch or

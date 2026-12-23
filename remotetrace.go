@@ -11,19 +11,24 @@ import (
 )
 
 // remoteTraceCommand prints one transcript on another machine. The ID goes into
-// a shell command there, so only a plain name is accepted.
+// a shell command there, so only a plain name is accepted. As with remoteCommand,
+// that machine mustn't go on to ask others. An agls before "agls trace" calls it
+// "agls traces", and one before --raw prints the file as it is without it.
 func remoteTraceCommand(id string) (string, error) {
 	if !isPlainID(id) || strings.HasPrefix(id, "-") {
 		return "", fmt.Errorf("not a session ID: %q", id)
 	}
 	return `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; command -v agls >/dev/null || exit 127; ` +
-		`agls --help 2>&1 | grep -q "agls traces " || { echo "agls there is too old for traces; update it" >&2; exit 1; }; ` +
-		`exec agls traces ` + id + `'`, nil
+		`case $(agls --help 2>&1) in *"agls trace "*) exec agls trace --raw --all-hosts=false ` + id + `;; ` +
+		`*"agls traces "*--raw*) exec agls traces --raw --all-hosts=false ` + id + `;; ` +
+		`*--all-hosts*) exec agls traces --all-hosts=false ` + id + `;; ` +
+		`*"agls traces "*) exec agls traces ` + id + `;; ` +
+		`*) echo "agls there is too old for trace; update it" >&2; exit 1;; esac'`, nil
 }
 
 // findHost returns the name of the other machine that has a session's transcript.
 func findHost(id string, ssh sshRunner, stderr io.Writer) (string, error) {
-	_, sessions, _ := gather(true, ssh, stderr, source[SavedSession]{
+	_, sessions, _, _ := gather(true, localName, ssh, stderr, source[SavedSession]{
 		command: sessionsCommand,
 		local:   func() ([]SavedSession, []string, error) { return nil, nil, nil }, // already searched
 		setHost: func(s *SavedSession, host string) { s.Host = host },
@@ -52,11 +57,11 @@ func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
 	if _, err := remoteTraceCommand(id); err != nil {
 		return err // before looking for the machine
 	}
-	targets, _, _, configErr := remoteTargets()
-	if configErr != nil {
-		_, _ = fmt.Fprintln(stderr, "agls: warning: config ignored:", dash(configErr.Error()))
+	t, warnings := namedTarget(host)
+	for _, w := range warnings {
+		_, _ = fmt.Fprintln(stderr, "agls: warning:", dash(w))
 	}
-	return fetchTrace(selectTargets(targets, []string{host})[0], id, stdout)
+	return fetchTrace(t, id, stdout)
 }
 
 // fetchTrace streams a transcript from another machine. Transcripts can be

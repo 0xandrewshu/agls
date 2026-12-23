@@ -43,20 +43,27 @@ curl -fsSL https://github.com/0xandrewshu/agls/releases/latest/download/agls_lin
 
 ```console
 $ agls agents -a
-MACHINE   AGENT   STATUS  UPTIME  MODEL            SESSION ID                            BRANCH       CWD
-local     claude  busy    2h10m   claude-opus-5-5  3f0c7a52-1b7e-4c1d-9a53-6f2f0f9f2d11  feat/search  /home/me/shop
-buildbox  claude  idle    1d03h   claude-opus-5-5  b81d24e6-70aa-4e0b-8a36-0c4be1c7a9d4  main         /home/me/api
+#  MACHINE   AGENT   STATUS  SESSION ID                            BRANCH       CWD
+1  local     claude  busy    3f0c7a52-1b7e-4c1d-9a53-6f2f0f9f2d11  feat/search  ~/shop
+2  buildbox  claude  idle    b81d24e6-70aa-4e0b-8a36-0c4be1c7a9d4  main         ~/api
 ```
 
 | When you want to... | Run |
 | --- | --- |
 | See the agents on this machine | `agls agents` |
 | See them on every machine | `agls agents -a` |
+| See them on one other machine | `agls agents -H HOST` |
+| See only those in this directory | `agls agents -c` |
 | See only the busy ones | `agls agents -f '.status == "busy"'` |
 | Find a session, running or ended | `agls sessions` |
-| Read a session in the terminal | `agls traces -k full_agents,last_10,format_shell SESSION-ID` |
-| Get its raw transcript | `agls traces SESSION-ID` |
-| See what every running agent is doing, as JSON | `agls live-traces` |
+| See the most recently active first | `agls sessions -s last_active` |
+| See full paths, and plain seconds and bytes | `agls sessions -r` |
+| Find the live ones in this directory | `agls sessions -c` |
+| Read a session in the terminal | `agls trace SESSION-ID` |
+| Read only its last 10 turns | `agls trace -k last_10,fmt_shell SESSION-ID` |
+| Get its raw transcript | `agls trace -r SESSION-ID` |
+| See what every running agent is doing (last 10 turns), as JSON | `agls live` |
+| See more turns, or only the user's prompts | `agls live -k last_20`, `agls live -k user,last_20` |
 | List the ready-made filters for `-k` | `agls jq` |
 | Update agls | `agls update` |
 
@@ -64,9 +71,9 @@ buildbox  claude  idle    1d03h   claude-opus-5-5  b81d24e6-70aa-4e0b-8a36-0c4be
 
 ### Tips
 
-- Ask an agent for a summary: "Run `agls live-traces -k full_agents,last_5` to summarize what
+- Ask an agent for a summary: "Run `agls live -k full_agents,last_5` to summarize what
   we've been working on." Each entry also includes metadata (eg trace filepath) for additional processing.
-- `-a` also works with `sessions`, `traces` and `live-traces`, and `-j` prints JSON from `agents`
+- `-a` and `-H` also work with `sessions`, `trace` and `live`, and `-j` prints JSON from `agents`
   and `sessions`.
 - `-f` takes any [jq](https://jqlang.org) expression on the [JSON fields](docs/reference.md#json-output).
   You don't need jq installed.
@@ -85,6 +92,8 @@ name = "buildbox"
 name = "laptop"
 ssh = "me@laptop.example"
 ```
+
+To make `-a` the default, put `always_all_hosts = true` at the top of that file.
 
 It also finds machines saved in [Herdr](https://herdr.dev) and Rex.
 [docs/config.toml.example](docs/config.toml.example) describes every setting, and the

@@ -10,12 +10,13 @@ fixes.
 
 - It reads: `ps`, `lsof`, `git` and the Claude Code and Codex state folders on this machine. It
   doesn't write to them.
-- With `-a` or `traces -H`, it runs `ssh` to other machines, and runs `agls` there. It uses your own
-  SSH configuration, except that it never forwards your SSH agent, X11 or ports.
+- With `-a` (or `always_all_hosts` in the config) or `-H`, it runs `ssh` to other machines, and
+  runs `agls` there. It uses your own SSH configuration, except that it never forwards your SSH
+  agent, X11 or ports.
 - If you set `reuse_connections = true` under `[network]` (it's off by default), SSH connections stay
   open in the background between runs, and anything running as you can use them without logging in
   again. See [docs/reference.md](docs/reference.md#faster-repeat-runs).
-- `agls traces` and `live-traces` print whole conversations, including tool output, which can hold
+- `agls trace` and `live` print whole conversations, including tool output, which can hold
   secrets. Review the output before you share it.
 - `agls update` downloads a release from GitHub and runs the installer built into agls over the
   running binary. The installer checks the archive's SHA-256 against the release's `checksums.txt`.

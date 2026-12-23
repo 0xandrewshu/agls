@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestFilter(t *testing.T) {
 	sessions := []Session{
@@ -42,5 +46,45 @@ func TestFilter(t *testing.T) {
 	}
 	if _, err := applyFilter(f, sessions); err == nil {
 		t.Error("an error on a missing field was swallowed")
+	}
+}
+
+func TestCurrentDirectory(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, link := filepath.Join(root, "app"), filepath.Join(root, "link")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	sessions := []Session{
+		{PID: 1, CWD: dir},
+		{PID: 2, CWD: filepath.Join(dir, "sub")},
+		{PID: 3, CWD: dir + "2"},
+		{PID: 4, CWD: root},
+		{PID: 5},
+	}
+	before, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(before) })
+	for _, from := range []string{dir, link} {
+		if err := os.Chdir(from); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PWD", from) // as a shell does, which keeps the symlink's name
+		dirs, err := currentDirs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := inDirs(dirs, sessions, func(s Session) string { return s.CWD })
+		if len(got) != 1 || got[0].PID != 1 {
+			t.Errorf("from %s: got %+v, want only PID 1", from, got)
+		}
 	}
 }

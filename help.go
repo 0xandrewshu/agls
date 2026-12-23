@@ -4,8 +4,8 @@ import (
 	"io"
 )
 
-const helpText = `agls lists the Claude Code and Codex agents running on this machine and others,
-and prints their transcripts ("traces").
+const helpText = `agls lists the Claude Code and Codex agents running on this machine and others, and prints
+their transcripts ("traces").
 
 Usage:
   ` + agentsSyntax + `
@@ -19,25 +19,42 @@ Other:
   ` + recipesSyntax + `
   agls help
 
-Flags may come before or after other arguments. Write short flags separately
-(-a -j, not -aj).
+Flags may come before or after other arguments. Write short flags separately (-a -j, not -aj).
 
 agls agents
 
-  Lists the agents running on this machine.
+  Lists the agents running on this machine, sorted by machine (this one first) and CWD.
+  "#" is the row's number. CWD shows your home folder as "~" and another user's as "~name",
+  and only the first letter of each folder above the last: ~/work/shop is ~/w/shop. If that is
+  over 35 characters, its middle is left out. -r shows full paths.
 
   -a, --all-hosts
       Also ask the other machines, over SSH: those in the config file
-      (~/.config/agls/config.toml), Herdr and Rex. The MACHINE column says
-      where each agent is; "local" is this machine. A machine that fails is a
-      warning on stderr; the exit status is non-zero only if none answered.
-      "reuse_connections = true" under [network] in the config file makes repeat
-      runs faster by leaving SSH connections open for 2 idle minutes, or
-      "reuse_connections_duration_seconds".
+      (~/.config/agls/config.toml), Herdr and Rex. The MACHINE column says where each agent is;
+      "local" is this machine. A machine that fails is a warning on stderr; the exit status is
+      non-zero only if none answered. "always_all_hosts = true" at the top of the config file
+      makes -a the default for every command that has it, except with -c; -a=false then asks
+      only this machine.
+      "reuse_connections = true" under [network] in the config file makes repeat runs faster by
+      leaving SSH connections open for 2 idle minutes, or "reuse_connections_duration_seconds".
+
+  -H, --host HOST
+      Ask only the machine HOST, over SSH, even with "always_all_hosts" on. HOST is a name from
+      the MACHINE column; any other is used as an SSH destination, such as an alias or
+      USER@HOST. "local" is this machine. Not with -a.
+        agls agents -H buildbox
+
+  -c, --current
+      Keep only the agents working in the current directory itself, not in its subdirectories.
+      Looks only on this machine, even with "always_all_hosts" on. Not with -a or -H. With -f,
+      both must match.
 
   -l, --all-columns
-      Add the PID and MEM (resident memory) columns to the table. No effect on
+      Add the PID, UPTIME, MEM (resident memory) and MODEL columns to the table. No effect on
       --json, which always has everything.
+
+  -r, --raw
+      Show full paths and, with -l, UPTIME in seconds. No effect on --json.
 
   -j, --json
       Print JSON instead of a table:
@@ -45,105 +62,141 @@ agls agents
        "sessions": [...]}
 
   -f, --filter-jq EXPR
-      Keep only the agents for which this jq expression is true. It runs on each
-      agent's JSON, so use the field names below, not the column headings.
-      select(...) works too. It filters only; it doesn't reshape the output.
-      Unknown values are absent, so give string functions a default:
+      Keep only the agents for which this jq expression is true. It runs on each agent's JSON,
+      so use the field names below, not the column headings. select(...) works too. It filters
+      only; it doesn't reshape the output. Unknown values are absent, so give string functions
+      a default:
         agls agents -f '.status == "busy"'
         agls agents -a -f '.host != "local"'
         agls agents -f '(.model // "") | startswith("claude-")'
-      Fields: host, agent_cli, pid, ppid, tty, command, cpu_percent, mem_mb,
-      started_at_ms, elapsed_secs, cwd, project_name, git_branch, session_id,
-      session_match, background, name, status, model, version, config_root,
-      transcript_path, children.
+      Fields: host, agent_cli, pid, ppid, tty, command, cpu_percent, mem_mb, started_at_ms,
+      elapsed_secs, cwd, project_name, git_branch, session_id, session_match, background, name,
+      status, model, version, config_root, transcript_path, children.
 
   -t, --timeout DURATION
-      With -a, the longest to wait for each machine, such as 5s or 1m. Default
-      20s. A machine that can't be connected to within 5s is given up on sooner.
+      With -a or -H, the longest to wait for each machine, such as 5s or 1m. Default 20s. A
+      machine that can't be connected to within 5s is given up on sooner.
 
 agls sessions
 
-  Lists every transcript on this machine, running or ended, grouped by machine
-  and working directory ("project"), newest first. Sub-agent transcripts are
-  left out. With -a, other machines need an agls that has this command.
+  Lists every transcript on this machine, running or ended, sorted by machine (this one first)
+  and project, most recently active first in each, unless -s says otherwise. "#" is the row's
+  number, and PROJECT the working directory, shortened as in "agls agents". Sub-agent
+  transcripts are left out. With -a or -H, other machines need an agls that has this command.
 
-  -a, -j, -f, -t work as for agents. The fields are: host, agent_cli, session_id,
-  cwd, project_name, modified_at_ms, size_bytes, transcript_path.
+  -c, --current
+      Keep only the live sessions, which a running agent has open, in the current directory
+      itself, not in its subdirectories. Looks only on this machine, as for agents, so not
+      with -a or -H. A Codex session that can't be matched to its terminal is left out.
+
+  -s, --sort project|last_active|session_id
+      How to sort each machine's sessions: by project (the default), with the most recently
+      active first in each; by last_active, most recent first whatever the project; or by
+      session_id. This machine always comes first, then the others in alphabetical order.
+      --json is in the same order.
+        agls sessions -s last_active
+
+  -r, --raw
+      Show full paths, LAST ACTIVE as seconds ago and SIZE in bytes. No effect on --json.
+
+  -a, -H, -j, -f, -t work as for agents. The fields are: host, agent_cli, session_id, cwd,
+  project_name, modified_at_ms, size_bytes, transcript_path, live. "live" is whether a running
+  agent has it open, and absent if that isn't known; the machine's "live_error" under "hosts"
+  then says why.
     agls sessions -f '.project_name == "agls"'
 
-  To export, loop over the list (this needs jq installed). A failed copy exits
-  non-zero, so remove what it left:
+  To export, loop over the list (this needs jq installed). A failed copy exits non-zero, so
+  remove what it left:
     agls sessions -a -j | jq -r '.sessions[] | [.host, .session_id] | @tsv' |
       while IFS="$(printf '\t')" read -r host id; do
         out="$host-$id.jsonl"
-        agls traces -H "$host" "$id" </dev/null > "$out" || rm -f "$out"
+        agls trace -r -H "$host" "$id" </dev/null > "$out" || rm -f "$out"
       done
 
-agls traces [SESSION-ID]
+agls trace [SESSION-ID|INDEX]
 
-  Prints a session's transcript, which is JSON lines, running or ended. Take the
-  ID from "agls sessions". Without one, it picks the agent running in the
-  current directory. Looks only on this machine, unless given -a or -H.
-  Transcripts hold whole conversations, including tool output.
+  Prints a session's transcript, running or ended, as text with colors: the user's prompts and
+  the agent's replies, as "-k ` + tracesFilter + `" does. -k and -o format it differently,
+  and -r prints the file itself. Take the ID from "agls sessions". Without one, it picks the
+  agent running in the current directory. Looks only on this machine, unless given -a or -H.
+
+  If several agents are running in the current directory, it lists them instead. INDEX is an
+  agent's "#" in that list, not in that of "agls agents" or "agls sessions". It can change when
+  an agent starts or ends, so scripts should use the session ID. Not with -a or -H.
+    agls trace 2
 
   -a, --all-hosts
-      If the session isn't on this machine, look for it on the others. Needs a
-      session ID. Asks every machine, so -H is quicker if you know which.
+      If the session isn't on this machine, look for it on the others. Needs a session ID. Asks
+      every machine, so -H is quicker if you know which. "always_all_hosts" applies only with a
+      session ID and without -H.
 
   -H, --host HOST
-      The machine the session is on, as in the MACHINE column. Default "local".
-      Needs a session ID. -k and -o still run here, so the other machine needs
-      only "traces".
+      The machine the session is on, as in the MACHINE column. Default "local". Needs a session
+      ID. -k and -o still run here, so the other machine needs only "trace".
+
+  -r, --raw
+      Print the file exactly as it is, JSON lines, such as to save a copy. It holds the whole
+      conversation, including tool output. Not with -k or -o. An agls before -r always does
+      this, so for one that asks this machine over SSH, it's the default.
+        agls trace -r SESSION-ID > copy.jsonl
 
   -k, --jq-output-filter-key KEY[,ADDON...]
-      Format the transcript with a ready-made filter, which prints JSON lines, then
-      any addons, from left to right. Addons pick turns or make it readable text.
-      In first_N and last_N, N is a number from 1 to 100.
-      "agls jq" lists the keys:
-        agls traces -k user SESSION-ID
-        agls traces -k full_agents,last_10,format_shell SESSION-ID
+      Format the transcript with a ready-made filter, which prints JSON lines, then any addons,
+      from left to right. Addons pick turns or make it readable text. In first_N and last_N, N
+      is a number from 1 to 100. Default: ` + tracesFilter + `. Giving -k replaces all of
+      it but the base filter, so add fmt_shell to keep the colored text. "agls jq" lists the
+      keys and their aliases:
+        agls trace -k user SESSION-ID
+        agls trace -k full_agents,last_10,fmt_shell SESSION-ID
+        agls trace -k full,l10,fshell SESSION-ID   (the same, with aliases)
+        agls trace -k l10,fshell SESSION-ID        (the same: full_agents is the default base)
 
   -o, --trace-output-jq EXPR
-      Format the transcript with your own jq expression. It runs once, on the
-      list of all the file's JSON lines (like "jq -s"). Strings it outputs are
-      printed as text, other values as JSON. To start from a ready-made filter,
-      save it with "agls jq -o KEY", change it, then:
-        agls traces -o "$(cat my-filter.jq)" SESSION-ID
-      Keep the double quotes, or the shell splits the script into words. Not with
-      -k.
+      Format the transcript with your own jq expression. It runs once, on the list of all the
+      file's JSON lines (like "jq -s"). Strings it outputs are printed as text, other values as
+      JSON. To start from a ready-made filter, save it with "agls jq -o KEY", change it, then:
+        agls trace -o "$(cat my-filter.jq)" SESSION-ID
+      Keep the double quotes, or the shell splits the script into words. Not with -k.
 
-agls live-traces [SESSION-ID...]
+agls live
 
-  Prints one JSON document with what each running agent on this machine has been
-  doing, idle ones included. Name sessions to include only those. By default,
-  shows the user's prompts and the agent's replies in the last 10 turns, as
-  "-k ` + liveFilter + `" does:
+  Prints one JSON document with what each running agent on this machine has been doing, idle
+  ones included. By default, shows the user's prompts and the agent's replies in the last 10
+  turns, as "-k ` + liveFilter + `" does:
     {"generated_at_ms", "hosts": [{"name", "source", "ok", "error"}],
      "sessions": [{"host", "agent_cli", "session_id", "session_match", "name",
                    "status", "model", "pid", "elapsed_secs", "cwd",
                    "project_name", "git_branch", "transcript_path", "error",
                    "trace": [...]}]}
 
-  "trace" lists what the filter outputs. An agent whose transcript can't be read
-  is still listed, with an "error"; the exit status is non-zero if that is all of
-  them. The document holds conversations, so review it before sharing.
+  "trace" lists what the filter outputs, so -k and -o reformat it; the document around it stays
+  JSON. An agent whose transcript can't be read is still listed, with an "error"; the exit
+  status is non-zero if that is all of them. The document holds conversations, so review it
+  before sharing.
 
-  -a, -f, -t work as for agents, and -k, -o as for traces:
-    agls live-traces -a -k short_agents,last_10
-    agls live-traces -f '.status == "busy"'
-  With -a, each remote transcript is copied here whole and then filtered, so the
-  other machines need only "traces".
+  -a, -H, -f, -t work as for agents, and -k, -o as for trace:
+    agls live -f '.status == "busy"'
+    agls live -f '.session_id == "SESSION-ID"'
+    agls live -a -k short_agents,last_20
+  If no agent matches -f, "sessions" is empty and the exit status is still 0.
+  Without a base filter, -k keeps the default one, full_agents. With one, it shows every turn
+  unless you add a limit:
+    agls live -k last_20         (full_agents,last_20)
+    agls live -k user            (every turn)
+    agls live -k user,last_20
+  With -a or -H, each remote transcript is copied here whole and then filtered, so the other
+  machines need only "trace".
 
 agls jq
 
-  Lists the ready-made filters for "traces -k", with a key and a description for
-  each. Base filters pick what to show: the user's prompts, the conversation, a
-  shortened conversation, or tool calls. Addons follow one, to keep only some
-  turns or to format the result. Give at most one of these flags:
+  Lists the ready-made filters for -k in trace and live, with a key and a description for
+  each. Base filters pick what to show: the user's prompts, the conversation, a shortened
+  conversation, or every line. Addons follow one, to keep only some turns or to format the
+  result. Give at most one of these flags:
 
   -o, --output-as-jq KEY[,ADDON...]
-      Print only the jq script, with any addons joined to it, such as to change it
-      for "traces -o".
+      Print only the jq script, with any addons joined to it, such as to change it for
+      "trace -o". As with -k, the default base filter is full_agents.
 
   -d, --describe KEY
       Print that filter's full description and script.
@@ -155,20 +208,19 @@ agls version
   Prints this version and whether its update channel has a newer one.
 
   --list [CHANNEL]
-      List each channel's builds instead, newest first, and the repository
-      they come from; or only CHANNEL's: release, rc or dev.
+      List each channel's builds instead, newest first, and the repository they come from; or
+      only CHANNEL's: release, rc or dev.
 
 agls update
-  Installs the newest build of this machine's update channel over this agls,
-  if it is newer. The channel is "channel" under [update] in the config file:
-  "release" (the default), "rc" (also alpha, beta and rc builds) or "dev" (also
-  dev builds). The rc and dev builds can come from another repository, such as
-  a private one, named by "rc_repo" or "dev_repo" there; it's read with
-  $GH_TOKEN, $GITHUB_TOKEN or gh's login.
+  Installs the newest build of this machine's update channel over this agls, if it is newer.
+  The channel is "channel" under [update] in the config file: "release" (the default), "rc"
+  (also alpha, beta and rc builds) or "dev" (also dev builds). The rc and dev builds can come
+  from another repository, such as a private one, named by "rc_repo" or "dev_repo" there; it's
+  read with $GH_TOKEN, $GITHUB_TOKEN or gh's login.
 
   --version V
-      Install that build instead: an older one, or a prerelease such as
-      v0.3.0-rc.1, which comes from its channel's repository.
+      Install that build instead: an older one, or a prerelease such as v0.3.0-rc.1, which
+      comes from its channel's repository.
 
 jq itself doesn't need to be installed for -f, -k or -o.
 

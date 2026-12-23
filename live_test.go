@@ -43,17 +43,40 @@ func TestReadTraces(t *testing.T) {
 	}
 }
 
-func TestWithIDs(t *testing.T) {
-	sessions := func() []Session { return []Session{{SessionID: "a"}, {}, {SessionID: "b"}} }
-	if got, err := withIDs(sessions(), nil); err != nil || len(got) != 3 {
-		t.Errorf("no IDs: %+v, %v", got, err)
+func TestLiveTakesNoArguments(t *testing.T) {
+	err := liveTraces([]string{"abc-1"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "unexpected argument") {
+		t.Errorf("err = %v", err)
 	}
-	if got, err := withIDs(sessions(), []string{"b"}); err != nil || len(got) != 1 || got[0].SessionID != "b" {
-		t.Errorf("b: %+v, %v", got, err)
+}
+
+func TestFillChain(t *testing.T) {
+	recipes := parseRecipes(traceRecipes)
+	for chain, want := range map[string]string{
+		"last_20":             "full_agents,last_20",
+		"first_3,fmt_text":    "full_agents,first_3,fmt_text",
+		"user":                "user",
+		"user,fmt_text":       "user,fmt_text",
+		"fmt_text":            "full_agents,last_10,fmt_text",
+		"full_agents":         "full_agents",
+		"raw,last_20":         "raw,last_20",
+		"l20":                 "full_agents,l20",
+		"fshell":              "full_agents,last_10,fshell",
+		"full,l3":             "full,l3",
+		"user,first_9,last_2": "user,first_9,last_2",
+	} {
+		got := fillChain(recipes, chain, liveFilter)
+		if got != want {
+			t.Errorf("%s: got %s, want %s", chain, got, want)
+		}
+		if _, err := chainScript(recipes, got); err != nil {
+			t.Errorf("%s: %v", got, err)
+		}
 	}
-	for _, ids := range [][]string{{"a", "gone"}, {""}} {
-		if _, err := withIDs(sessions(), ids); err == nil {
-			t.Errorf("%q: no error", ids)
+	// Mistakes are still errors, not replaced by the defaults.
+	for _, chain := range []string{"", "nope", "last_0", "last_N", "last_20,user", "user,raw"} {
+		if _, err := chainScript(recipes, fillChain(recipes, chain, liveFilter)); err == nil {
+			t.Errorf("%q: no error", chain)
 		}
 	}
 }

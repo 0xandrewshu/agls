@@ -22,3 +22,27 @@ func TestHelpListsEveryField(t *testing.T) {
 		}
 	}
 }
+
+// Help is wrapped by hand, so that the terminal doesn't break lines anywhere.
+func TestHelpFitsWidth(t *testing.T) {
+	const width = 95
+	for name, text := range map[string]string{
+		"help": helpText, "usage": usage, "agents": agentsHelp, "sessions": sessionsHelp, "trace": tracesUsage,
+		"live": liveHelp, "jq": recipesHelp, "version": versionHelp, "update": updateHelp,
+	} {
+		for _, line := range strings.Split(text, "\n") {
+			if n := len([]rune(line)); n > width {
+				t.Errorf("%s: %d columns, over %d: %s", name, n, width, line)
+			}
+		}
+	}
+}
+
+// Released versions look for these in the help of other machines' agls.
+func TestUsageHasWhatOlderAglsLookFor(t *testing.T) {
+	for _, text := range []string{"--all-hosts", "--current", "agls sessions ", "agls traces "} {
+		if !strings.Contains(usage, text) {
+			t.Errorf("usage lacks %q", text)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,20 +40,80 @@ func TestSavedSessions(t *testing.T) {
 	}
 }
 
+func TestMarkLive(t *testing.T) {
+	sessions := []SavedSession{
+		{AgentCLI: "claude", SessionID: "open"},
+		{AgentCLI: "claude", SessionID: "ended"},
+		{AgentCLI: "codex", SessionID: "open"},
+	}
+	markLive(sessions, []Session{{AgentCLI: "claude", SessionID: "open"}, {AgentCLI: "codex"}}, true)
+	for i, want := range []bool{true, false, false} {
+		if live := sessions[i].Live; live == nil || *live != want {
+			t.Errorf("session %d: live = %v, want %v", i, live, want)
+		}
+	}
+}
+
+// With a Codex agent's session unknown, only its other sessions' state is known.
+func TestMarkLiveCodexUnknown(t *testing.T) {
+	sessions := []SavedSession{
+		{AgentCLI: "claude", SessionID: "ended"},
+		{AgentCLI: "codex", SessionID: "open"},
+		{AgentCLI: "codex", SessionID: "maybe"},
+	}
+	markLive(sessions, []Session{{AgentCLI: "codex", SessionID: "open"}, {AgentCLI: "codex"}}, false)
+	if live := sessions[0].Live; live == nil || *live {
+		t.Errorf("claude: live = %v, want false", live)
+	}
+	if live := sessions[1].Live; live == nil || !*live {
+		t.Errorf("matched codex: live = %v, want true", live)
+	}
+	if live := sessions[2].Live; live != nil {
+		t.Errorf("unmatched codex: live = %v, want unknown", *live)
+	}
+}
+
+// If a machine can't say which sessions are live, they are still good, and its
+// reason is passed on.
+func TestLiveErrorPassedOn(t *testing.T) {
+	ssh := func(target, string) ([]byte, error) {
+		return []byte(`{"hosts": [{"name": "local", "ok": true, "live_error": "no ps"}], "sessions": [{"session_id": "a"}]}`), nil
+	}
+	from := source[SavedSession]{setHost: func(s *SavedSession, host string) { s.Host = host }}
+	statuses, sessions := queryHosts([]target{{Name: "box"}}, ssh, from)
+	if !statuses[0].OK || statuses[0].LiveError != "no ps" || len(sessions) != 1 {
+		t.Errorf("got %+v, %+v", statuses, sessions)
+	}
+}
+
 func TestSortSessions(t *testing.T) {
 	s := []SavedSession{
-		{SessionID: "1", Host: "box", CWD: "/a"},
-		{SessionID: "2", Host: localName, CWD: "/b"},
-		{SessionID: "3", Host: localName, CWD: "/a", ModifiedAtMS: 1},
-		{SessionID: "4", Host: localName, CWD: "/a", ModifiedAtMS: 2},
+		{SessionID: "1", Host: "web", CWD: "/a", ModifiedAtMS: 9},
+		{SessionID: "2", Host: "box", CWD: "/z"},
+		{SessionID: "3", Host: localName, ModifiedAtMS: 5}, // no known project
+		{SessionID: "4", Host: localName, CWD: "/b", ModifiedAtMS: 4},
+		{SessionID: "5", Host: localName, CWD: "/a", ModifiedAtMS: 1},
+		{SessionID: "6", Host: localName, CWD: "/a", ModifiedAtMS: 3},
+		{SessionID: "7", Host: localName, CWD: "/a", ModifiedAtMS: 3},
 	}
-	sortSessions(s)
-	var order string
-	for _, v := range s {
-		order += v.SessionID
+	for by, want := range map[string]string{
+		sortByProject: "6754321", sortByLastActive: "3467521", sortByID: "3456721",
+	} {
+		sortSessions(s, by)
+		var order string
+		for _, v := range s {
+			order += v.SessionID
+		}
+		if order != want {
+			t.Errorf("by %s: order = %s, want %s", by, order, want)
+		}
 	}
-	if order != "4321" {
-		t.Errorf("order = %s, want 4321", order)
+}
+
+func TestSessionsRejectsUnknownSort(t *testing.T) {
+	err := listSessions([]string{"-s", "size"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "--sort must be") {
+		t.Errorf("err = %v", err)
 	}
 }
 
@@ -84,11 +145,14 @@ func TestRemoteSessionAndTraceCommands(t *testing.T) {
 		name, command, help, want string
 		exit                      int
 	}{
-		{"sessions", sessionsCommand, usage, "sessions --json", 0},
+		{"sessions", sessionsCommand, usage, "sessions --json --all-hosts=false", 0},
 		{"sessions that ask everyone", sessionsCommand, "Usage: agls sessions [--json] [HOST...]", "sessions --json local", 0},
-		{"traces", trace, usage, "traces abc-1", 0},
+		{"trace", trace, usage, "trace --raw --all-hosts=false abc-1", 0},
+		{"when it was traces", trace, "agls sessions [-r,--raw]\nagls traces [-a,--all-hosts] [-r,--raw]", "traces --raw --all-hosts=false abc-1", 0},
+		{"traces before --raw", trace, "agls sessions [-a,--all-hosts] [-r,--raw]\nagls traces [-a,--all-hosts]\nagls live", "traces --all-hosts=false abc-1", 0},
+		{"traces before --all-hosts", trace, "Usage: agls traces [SESSION-ID]", "traces abc-1", 0},
 		{"too old for sessions", sessionsCommand, "Usage: agls [--json]", "too old for sessions", 1},
-		{"too old for traces", trace, "Usage: agls [--json]", "too old for traces", 1},
+		{"too old for trace", trace, "Usage: agls [--json]", "too old for trace", 1},
 		{"not installed", sessionsCommand, "", "", 127},
 	} {
 		out, exit := fakeRemote(t, c.command, c.help)

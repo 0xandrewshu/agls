@@ -8,11 +8,18 @@
 
 # --- Other machines -----------------------------------------------------------
 
-# Machines to ask with -a. Repeat the block for each one, with a different name:
-# of two with the same name or destination, only the first is asked. These win
-# over the same machine found under [discovery].
+# Ask the other machines every time, as if --all-hosts (-a) were given to each
+# command that has it. To ask only this machine for once, give -a=false. Keep
+# this line above the first [section], or it counts as part of that section.
+# First update agls on this machine, and remove the line, even if it's false,
+# before going back to an agls from before this setting.
+always_all_hosts = false
+
+# Machines to ask with -a or always_all_hosts. Repeat the block for each one,
+# with a different name: of two with the same name or destination, only the first
+# is asked. These win over the same machine found under [discovery].
 #
-#   name   shown in the MACHINE column, and given to "agls traces -H"
+#   name   shown in the MACHINE column, and given to "agls trace -H"
 #   ssh    the SSH destination, by default the name. Log in as the account that
 #          runs the agents. It can be an alias from ~/.ssh/config, such as for a
 #          VM behind a jump host.

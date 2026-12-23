@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,7 +103,7 @@ func TestRemoteCommand(t *testing.T) {
 		t.Fatal("usage lacks the text remoteCommand looks for")
 	}
 	for _, c := range []struct{ name, help, want string }{
-		{"current", usage, "agents --json"},
+		{"current", usage, "agents --json --all-hosts=false"},
 		{"when it was ls", "Usage: agls ls [-j,--json] [HOST...]", "ls --json local"},
 		{"before ls", "Usage: agls [--json | --version]", "--json"},
 	} {
@@ -132,6 +134,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	file := filepath.Join(dir, "config.toml")
 	writeFile(t, file, `
+always_all_hosts = true
 [network]
 reuse_connections = true
 [[hosts]]
@@ -143,19 +146,93 @@ ssh = "me@b.example"
 herdr = false
 `)
 	c, err := loadConfig(dir)
-	if err != nil || enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || !c.Network.ReuseConnections || len(c.Hosts) != 2 || c.Hosts[1].SSH != "me@b.example" {
+	if err != nil || !c.AlwaysAllHosts || enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || !c.Network.ReuseConnections || len(c.Hosts) != 2 || c.Hosts[1].SSH != "me@b.example" {
 		t.Errorf("config: %+v, %v", c, err)
 	}
 	for _, bad := range []string{
 		"herdr = false",                                                     // not under discovery
 		"reuse_connections = true", "[[network]]\nreuse_connections = true", // not under network, or a list
-		"[[host]]\nname = \"a\"",                                    // misspelled
-		"[[hosts]]\nname = \"a\"\nreuse_connections = true",         // in the wrong section
+		"[[host]]\nname = \"a\"",                            // misspelled
+		"[[hosts]]\nname = \"a\"\nreuse_connections = true", // in the wrong section
+		"[network]\nalways_all_hosts = true",
 		"[discovery]\nherdr = \"no\"", "{\"herdr\": false}", "x = ", // wrong type, JSON, broken
 	} {
 		writeFile(t, file, bad)
 		if c, err := loadConfig(dir); err == nil || c.Discovery.Herdr != nil || c.Hosts != nil {
 			t.Errorf("accepted %q: %+v, %v", bad, c, err)
+		}
+	}
+}
+
+// always_all_hosts is only the default: a flag wins, either way.
+func TestAlwaysAllHosts(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "") // the tests may themselves run over SSH
+	for _, c := range []struct {
+		name, config string
+		args         []string
+		want, warns  bool
+	}{
+		{"no config", "", nil, false, false},
+		{"on", "always_all_hosts = true", nil, true, false},
+		{"off", "always_all_hosts = false", nil, false, false},
+		{"off, with -a", "always_all_hosts = false", []string{"-a"}, true, false},
+		{"on, with -a=false", "always_all_hosts = true", []string{"-a=false"}, false, false},
+		{"on, asked by another agls", "always_all_hosts = true", []string{"--all-hosts=false"}, false, false},
+		{"broken", "always_all_hosts = true\nx = ", nil, false, true},
+	} {
+		dir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", dir)
+		if c.config != "" {
+			writeFile(t, filepath.Join(dir, "agls", "config.toml"), c.config)
+		}
+		flags := flag.NewFlagSet("test", flag.ContinueOnError)
+		allHosts := allHostsFlag(flags)
+		if err := flags.Parse(c.args); err != nil {
+			t.Fatal(err)
+		}
+		var stderr strings.Builder
+		applyAlwaysAllHosts(flags, allHosts, &stderr)
+		if *allHosts != c.want || (stderr.Len() > 0) != c.warns {
+			t.Errorf("%s: %v, stderr %q; want %v, warning %v", c.name, *allHosts, stderr.String(), c.want, c.warns)
+		}
+	}
+}
+
+// An agls from before --all-hosts=false can't say that it wants one machine only.
+func TestAskedByOlderAgls(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	writeFile(t, filepath.Join(dir, "agls", "config.toml"), "always_all_hosts = true")
+	const conn = "192.0.2.1 50000 192.0.2.2 22"
+	for _, c := range []struct {
+		command, args, conn, tty string
+		older                    bool
+	}{
+		{"agents", "--json", conn, "", true},
+		{"sessions", "--json", conn, "", true},
+		{"traces", "abc-1", conn, "", true},
+		{"agents", "--json", "", "", false},             // not over SSH
+		{"agents", "--json", conn, "/dev/pts/3", false}, // a person logged in
+		{"agents", "", conn, "", false},
+		{"agents", "-j", conn, "", false},
+		{"sessions", "--json --current", conn, "", false},
+		{"traces", "-k user abc-1", conn, "", false},
+		{"live", "", conn, "", false}, // no agls asks another for this
+	} {
+		t.Setenv("SSH_CONNECTION", c.conn)
+		t.Setenv("SSH_TTY", c.tty)
+		flags := flag.NewFlagSet("agls "+c.command, flag.ContinueOnError)
+		allHosts := allHostsFlag(flags)
+		boolFlag(flags, "json", "j", "")
+		boolFlag(flags, "current", "c", "")
+		flags.String("k", "", "")
+		if _, err := parseInterleaved(flags, strings.Fields(c.args)); err != nil {
+			t.Fatal(err)
+		}
+		var stderr strings.Builder
+		applyAlwaysAllHosts(flags, allHosts, &stderr)
+		if *allHosts == c.older || (stderr.Len() > 0) != c.older {
+			t.Errorf("%+v: all hosts %v, stderr %q", c, *allHosts, stderr.String())
 		}
 	}
 }
@@ -179,7 +256,7 @@ func TestExampleConfig(t *testing.T) {
 	}
 	c := load(string(data))
 	if !enabled(c.Discovery.Herdr) || !enabled(c.Discovery.Rex) || c.Network != (network{ReuseSeconds: defaultReuseSeconds}) ||
-		len(c.Hosts) != 0 {
+		len(c.Hosts) != 0 || c.AlwaysAllHosts {
 		t.Errorf("as it is, the example changes a default: %+v", c)
 	}
 
@@ -194,9 +271,84 @@ func TestExampleConfig(t *testing.T) {
 			}
 		}
 	}
+	if !strings.Contains(string(data), "\nalways_all_hosts = ") {
+		t.Error("the example doesn't show always_all_hosts")
+	}
 	for i, n := 0, reflect.TypeOf(c.Network); i < n.NumField(); i++ {
 		if key := n.Field(i).Tag.Get("toml"); !strings.Contains(string(data), "\n"+key+" = ") {
 			t.Errorf("the example doesn't show %s", key)
 		}
+	}
+}
+
+func TestGatherOneHost(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	writeFile(t, filepath.Join(dir, "agls", "config.toml"),
+		"always_all_hosts = true\n[discovery]\nherdr = false\nrex = false\n[[hosts]]\nname = \"box\"\nssh = \"me@box.example\"\n[[hosts]]\nname = \"web\"\n")
+	for host, want := range map[string]string{
+		"box":     "me@box.example", // from the config
+		"other":   "other",          // an SSH destination
+		localName: "",
+	} {
+		var asked []string
+		ssh := func(t target, _ string) ([]byte, error) {
+			asked = append(asked, t.Dest)
+			return []byte(`{"sessions": [{"pid": 1}]}`), nil
+		}
+		from := runningAgents
+		local := false
+		from.local = func() ([]Session, []string, error) { local = true; return nil, nil, nil }
+		statuses, sessions, answered, targets := gather(false, host, ssh, io.Discard, from)
+		if strings.Join(asked, " ") != want || local != (host == localName) || answered != 1 || len(statuses) != 1 || statuses[0].Name != host {
+			t.Errorf("%s: asked %q, local %v, statuses %+v", host, asked, local, statuses)
+		}
+		if want != "" && (len(targets) != 1 || targets[0].Dest != want) {
+			t.Errorf("%s: targets %+v", host, targets)
+		}
+		if want != "" && (len(sessions) != 1 || sessions[0].Host != host) {
+			t.Errorf("%s: sessions %+v", host, sessions)
+		}
+	}
+
+	for _, c := range []struct {
+		args      []string
+		all, fail bool
+	}{
+		{nil, true, false}, // always_all_hosts
+		{[]string{"-H", "box"}, false, false},
+		{[]string{"-H", localName}, false, false},
+		{[]string{"-H", "box", "-a=false"}, false, false},
+		{[]string{"-H", "box", "-a"}, true, true},
+		{[]string{"-c"}, false, false}, // stays here, whatever the config says
+		{[]string{"--current"}, false, false},
+		{[]string{"-c", "-a"}, true, true},
+		{[]string{"-c", "-H", "box"}, false, true},
+		{[]string{"-c", "-a=false"}, false, false},
+		{[]string{"-c=false"}, true, false},
+	} {
+		t.Setenv("SSH_CONNECTION", "")
+		flags := flag.NewFlagSet("agls agents", flag.ContinueOnError)
+		allHosts := allHostsFlag(flags)
+		hostFlag(flags)
+		currentFlag(flags)
+		if err := flags.Parse(c.args); err != nil {
+			t.Fatal(err)
+		}
+		if err := chooseHosts(flags, allHosts, io.Discard); *allHosts != c.all || (err != nil) != c.fail {
+			t.Errorf("%v: all %v, %v", c.args, *allHosts, err)
+		}
+	}
+}
+
+// A source that can't be read may have the name for another machine.
+func TestNamedTargetWarnings(t *testing.T) {
+	failed := []hostStatus{{Name: "herdr", Error: "listing machines: timed out"}}
+	unknown := selectTargets(nil, []string{"box"})[0]
+	if got := namedTargetWarnings(unknown, failed, nil); len(got) != 1 || !strings.Contains(got[0], "using box as an SSH destination") {
+		t.Errorf("unknown name: %q", got)
+	}
+	if got := namedTargetWarnings(target{Name: "box", Source: "config"}, failed, nil); got != nil {
+		t.Errorf("known name: %q", got)
 	}
 }

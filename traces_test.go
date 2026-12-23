@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -31,21 +32,67 @@ func TestTraceOnDisk(t *testing.T) {
 func TestRunningTrace(t *testing.T) {
 	sessions := []Session{
 		{SessionID: "a", CWD: "/one", Transcript: "/t/a"},
-		{SessionID: "b", CWD: "/two", Transcript: "/t/b"},
 		{SessionID: "c", CWD: "/two", Transcript: "/t/c"},
+		{SessionID: "b", CWD: "/two", Transcript: "/t/b"},
 		{CWD: "/one"}, // no transcript yet
 	}
-	for _, c := range []struct{ id, cwd, want string }{
-		{"b", "", "/t/b"},
-		{"", "/one", "/t/a"},
-		{"", "/two", ""},   // ambiguous
-		{"", "/three", ""}, // none
-		{"z", "", ""},
+	for _, c := range []struct {
+		id    string
+		index int
+		cwd   string
+		want  string
+	}{
+		{"b", 0, "", "/t/b"},
+		{"", 0, "/one", "/t/a"},
+		{"", 1, "/one", "/t/a"},
+		{"", 0, "/two", ""}, // ambiguous
+		{"", 1, "/two", "/t/b"},
+		{"", 2, "/two", "/t/c"},
+		{"", 3, "/two", ""},   // past the end
+		{"", 0, "/three", ""}, // none
+		{"", 1, "/three", ""},
+		{"z", 0, "", ""},
 	} {
-		got, err := runningTrace(sessions, c.id, c.cwd)
+		got, err := runningTrace(sessions, c.id, c.index, c.cwd)
 		if got != c.want || (err == nil) != (c.want != "") {
-			t.Errorf("runningTrace(%q, %q) = %q, %v; want %q", c.id, c.cwd, got, err, c.want)
+			t.Errorf("runningTrace(%q, %d, %q) = %q, %v; want %q", c.id, c.index, c.cwd, got, err, c.want)
 		}
+	}
+}
+
+func TestParseIndex(t *testing.T) {
+	for arg, want := range map[string]int{
+		"1": 1, "12": 12, "0": 0,
+		"": -1, "-1": -1, "+1": -1, "1a": -1, "0199a4e2-5c3d-7f10-b2e8-41d6a9c0e7f3": -1,
+	} {
+		got, ok := parseIndex(arg)
+		if ok != (want >= 0) || ok && got != want {
+			t.Errorf("parseIndex(%q) = %d, %v; want %d", arg, got, ok, want)
+		}
+	}
+}
+
+// An index is only for this directory, so it can't go with other machines.
+func TestTracesIndexIsLocal(t *testing.T) {
+	for _, args := range [][]string{{"1", "-a"}, {"1", "-H", "box"}} {
+		err := trace(args, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "needs a session ID") {
+			t.Errorf("trace %v: %v", args, err)
+		}
+	}
+}
+
+func TestRunningTraceListsAgents(t *testing.T) {
+	_, err := runningTrace([]Session{
+		{SessionID: "bb", AgentCLI: "codex", CWD: "/p", Transcript: "/t/b"},
+		{SessionID: "a", AgentCLI: "claude", CWD: "/p", Transcript: "/t/a"},
+	}, "", 0, "/p")
+	want := "several agents are running in this directory; pass a session ID or index (#):\n" +
+		"  #  SESSION ID  AGENT\n" +
+		"  1  a           claude\n" +
+		"  2  bb          codex"
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v; want %s", err, want)
 	}
 }
 
@@ -84,19 +131,16 @@ func TestTraceRecipes(t *testing.T) {
 		"short_agents": `{"role":"user","text":"hi","turn":1}` + "\n" +
 			`{"role":"agent","text":"` + joined[:100] + `\n  [...]\n  ` + strings.ReplaceAll(joined[len(joined)-100:], "\n", `\n`) + `","turn":1}` + "\n" +
 			`{"role":"user","text":"more","turn":2}` + "\n",
-		"tool_calls":               `{"input":{"command":"ls"},"name":"Bash","role":"tool","turn":1}` + "\n",
-		"user,format_text":         "user: hi\n\nuser: more\n\n",
-		"tool_calls,format_text":   `tool: Bash {"command":"ls"}` + "\n",
-		"user,format_shell":        "\x1b[97;48;5;237m\x1b[K\x1b[1;32muser:\x1b[22;97m hi\x1b[0m\n\n\x1b[97;48;5;237m\x1b[K\x1b[1;32muser:\x1b[22;97m more\x1b[0m\n\n",
-		"tool_calls,format_shell":  "\x1b[1;33mtool:\x1b[0m " + `Bash {"command":"ls"}` + "\n",
-		"user,last_10,format_text": "user: hi\n\nuser: more\n\n",
+		"user,fmt_text":         "user: hi\n\nuser: more\n\n",
+		"user,fmt_shell":        "\x1b[97;48;5;237m\x1b[K\x1b[1;32muser:\x1b[22;97m hi\x1b[0m\n\n\x1b[97;48;5;237m\x1b[K\x1b[1;32muser:\x1b[22;97m more\x1b[0m\n\n",
+		"user,last_10,fmt_text": "user: hi\n\nuser: more\n\n",
 	}
 	recipes := parseRecipes(traceRecipes)
 	if headings := strings.Count(traceRecipes, "\n## "); len(recipes) != headings {
 		t.Fatalf("%d recipes from %d headings", len(recipes), headings)
 	}
 	for _, r := range recipes {
-		if !r.addon && want[r.key] == "" {
+		if !r.addon && r.key != rawKey && want[r.key] == "" { // TestRawRecipe has that one
 			t.Errorf("base filter %s isn't tested", r.key)
 		}
 	}
@@ -105,6 +149,49 @@ func TestTraceRecipes(t *testing.T) {
 			if got := runChain(t, recipes, chain, trace); got != expected {
 				t.Errorf("%s, %s:\n%q\nwant\n%q", name, chain, got, expected)
 			}
+		}
+	}
+}
+
+// raw keeps every line, and numbers its turns as the other filters do.
+func TestRawRecipe(t *testing.T) {
+	recipes := parseRecipes(traceRecipes)
+	trace := `{"type":"session_meta","payload":{}}
+{"type":"user","origin":{"kind":"human"},"message":{"content":"hi"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"out"}]}}
+{"type":"user","origin":{"kind":"human"},"message":{"content":"more"}}
+{"type":"last-prompt"}
+`
+	for chain, want := range map[string]string{
+		"raw": `{"payload":{},"turn":0,"type":"session_meta"}
+{"message":{"content":"hi"},"origin":{"kind":"human"},"turn":1,"type":"user"}
+{"message":{"content":[{"name":"Bash","type":"tool_use"}]},"turn":1,"type":"assistant"}
+{"message":{"content":[{"content":"out","type":"tool_result"}]},"turn":1,"type":"user"}
+{"message":{"content":"more"},"origin":{"kind":"human"},"turn":2,"type":"user"}
+{"turn":2,"type":"last-prompt"}
+`,
+		"raw,l1": `{"message":{"content":"more"},"origin":{"kind":"human"},"turn":2,"type":"user"}
+{"turn":2,"type":"last-prompt"}
+`,
+	} {
+		if got := runChain(t, recipes, chain, trace); got != want {
+			t.Errorf("%s:\n%s\nwant\n%s", chain, got, want)
+		}
+	}
+}
+
+func TestAliases(t *testing.T) {
+	recipes := parseRecipes(traceRecipes)
+	for alias, chain := range map[string]string{
+		"full,l10,fshell": "full_agents,last_10,fmt_shell",
+		"short,f3,ftext":  "short_agents,first_3,fmt_text",
+		"user,l100":       "user,last_100",
+	} {
+		got, err := chainScript(recipes, alias)
+		want, wantErr := chainScript(recipes, chain)
+		if err != nil || wantErr != nil || got != want {
+			t.Errorf("%s isn't %s: %v, %v", alias, chain, err, wantErr)
 		}
 	}
 }
@@ -158,14 +245,14 @@ func TestTurnAddons(t *testing.T) {
 }
 
 // Text from a conversation must not reach the terminal as escape sequences, in
-// any format, even the colors that format_shell itself may use.
+// any format, even the colors that fmt_shell itself may use.
 func TestConversationCantSendEscapes(t *testing.T) {
 	trace := `{"type":"user","origin":{"kind":"human"},"message":{"content":"a\u001b[31mb\u001b]0;t\u0007c\u009b2Jd"}}`
 	recipes := parseRecipes(traceRecipes)
 	for chain, want := range map[string]string{
-		"user":              `"a\u001b[31mb\u001b]0;t\u0007c\u009b2Jd"`,
-		"user,format_text":  "a?[31mb?]0;t?c?2Jd",
-		"user,format_shell": "a?[31mb?]0;t?c?2Jd",
+		"user":           `"a\u001b[31mb\u001b]0;t\u0007c\u009b2Jd"`,
+		"user,fmt_text":  "a?[31mb?]0;t?c?2Jd",
+		"user,fmt_shell": "a?[31mb?]0;t?c?2Jd",
 	} {
 		if got := runChain(t, recipes, chain, trace); !strings.Contains(got, want) {
 			t.Errorf("%s: %q lacks %q", chain, got, want)
@@ -186,13 +273,21 @@ func TestChainErrors(t *testing.T) {
 		}
 	}
 	for chain, want := range map[string]string{
-		"last_10":                   "is an addon",
-		"user,tool_calls":           "is a base filter",
-		"user,format_text,last_10":  "must come last",
-		"user,":                     "no filter",
-		"user,nope":                 "no filter",
-		"user,format_text,nope":     "must come last",
-		"user,format_shell,last_10": "must come last",
+		"last_10":                "is an addon",
+		"user,raw":               "is a base filter",
+		"raw,fmt_text":           "can't format raw",
+		"raw,l2,fshell":          "can't format raw",
+		"user,f0":                "from 1 to 100",
+		"user,l101":              "from 1 to 100",
+		"user,fN":                "from 1 to 100",
+		"user,foo":               "no filter",
+		"user,l":                 "no filter",
+		"tool_calls":             "no filter",
+		"user,fmt_text,last_10":  "must come last",
+		"user,":                  "no filter",
+		"user,nope":              "no filter",
+		"user,fmt_text,nope":     "must come last",
+		"user,fmt_shell,last_10": "must come last",
 	} {
 		if script, err := chainScript(recipes, chain); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q; script %q", chain, err, want, script)
@@ -210,14 +305,14 @@ func TestJQRecipesOutput(t *testing.T) {
 		args         []string
 		want, absent string
 	}{
-		{nil, "addon  last_N ", "def text"},
+		{nil, "addon  last_N        lN      ", "def text"},
 		{[]string{"--output-as-jq", "user"}, "def text", "```"},
-		{[]string{"--describe", "user"}, "## \"user\" - ", "\"tool_calls\""},
-		{[]string{"-d", "tool_calls"}, "```jq", "# Addons"},
+		{[]string{"--describe", "user"}, "## \"user\" - ", "\"raw\""},
+		{[]string{"-d", "raw"}, "```jq", "# Addons"},
 		{[]string{"-o", "user,last_7"}, "\n| 7 as $n\n", "```"},
 		{[]string{"-d", "last_7"}, "\n7 as $n\n", "10 as $n"},
-		{[]string{"-d", "last_N"}, "## \"last_N\" - ", "first_N"},
-		{[]string{"-v"}, "## \"tool_calls\" - ", "KEY  "},
+		{[]string{"-d", "last_N"}, "## \"last_N\", \"lN\" - ", "first_N"},
+		{[]string{"-v"}, "## \"raw\" - ", "KEY  "},
 	} {
 		out, err := run(c.args...)
 		if err != nil || !strings.Contains(out, c.want) || strings.Contains(out, c.absent) {
@@ -235,7 +330,7 @@ func TestJQRecipesOutput(t *testing.T) {
 func TestTracesFilterKeyErrors(t *testing.T) {
 	for _, args := range [][]string{{"-k", "nope"}, {"-k", ""}, {"-k", "user", "-o", "."}} {
 		var out strings.Builder
-		err := traces(append(args, "some-id"), &out, io.Discard)
+		err := trace(append(args, "some-id"), &out, io.Discard)
 		if err == nil || strings.Contains(err.Error(), "some-id") || out.Len() > 0 {
 			t.Errorf("%q: %v, printed %q", args, err, out.String())
 		}
@@ -284,5 +379,101 @@ func TestParseEntries(t *testing.T) {
 	broken := errors.New("broken")
 	if _, _, err = parseEntries(io.MultiReader(strings.NewReader("{}\n"), iotest.ErrReader(broken))); !errors.Is(err, broken) {
 		t.Errorf("read error: got %v", err)
+	}
+}
+
+func TestMissingFilterKey(t *testing.T) {
+	for name, command := range map[string]func([]string, io.Writer, io.Writer) error{"trace": trace, "live": liveTraces} {
+		for _, args := range [][]string{{"-k"}, {"--jq-output-filter-key"}, {"abc-1", "-k"}} {
+			var stderr strings.Builder
+			err := command(args, io.Discard, &stderr)
+			if err == nil || err.Error() != missingKey {
+				t.Errorf("%s %v: %v", name, args, err)
+			}
+			if !strings.HasPrefix(stderr.String(), missingKey+"\nUsage: agls "+name) {
+				t.Errorf("%s %v printed:\n%s", name, args, stderr.String())
+			}
+		}
+		var stderr strings.Builder
+		if err := command([]string{"-o"}, io.Discard, &stderr); err == nil || err.Error() != "flag needs an argument: -o" {
+			t.Errorf("%s -o: %v", name, err)
+		}
+	}
+}
+
+// trace -k and jq -o take addons alone, on the default base filter, and unlike
+// live, add no turn limit.
+func TestDefaultBaseFilter(t *testing.T) {
+	recipes := parseRecipes(traceRecipes)
+	for chain, full := range map[string]string{"l10,fshell": "full_agents,last_10,fmt_shell", "ftext": "full_agents,fmt_text"} {
+		want, err := chainScript(recipes, full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		if err := jqRecipes([]string{"-o", chain}, &out, io.Discard); err != nil || out.String() != want {
+			t.Errorf("jq -o %s isn't %s: %v", chain, full, err)
+		}
+		flags := flag.NewFlagSet("", flag.ContinueOnError)
+		format := traceFormatFlags(flags)
+		if err := flags.Parse([]string{"-k", chain}); err != nil {
+			t.Fatal(err)
+		}
+		if code, err := format.compile(tracesFilter, defaultBase); err != nil || code == nil {
+			t.Errorf("-k %s: %v", chain, err)
+		}
+	}
+}
+
+func TestTracesDefaultAndRaw(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", root)
+	t.Setenv("XDG_CONFIG_HOME", root)
+	file := `{"type":"user","origin":{"kind":"human"},"message":{"content":"hi"}}` + "\n"
+	writeFile(t, filepath.Join(root, "projects", "p", "abc-1.jsonl"), file)
+	const conn = "192.0.2.1 50000 192.0.2.2 22"
+	text := "\x1b[97;48;5;237m\x1b[K\x1b[1;32muser:\x1b[22;97m hi\x1b[0m\n\n"
+	for _, c := range []struct{ args, conn, tty, want string }{
+		{"abc-1", "", "", text},
+		{"abc-1 -k ftext", "", "", "user: hi\n\n"},
+		{"abc-1 -k l1", "", "", `{"role":"user","text":"hi","turn":1}` + "\n"},
+		{"abc-1 -r", "", "", file},
+		{"--raw --all-hosts=false abc-1", conn, "", file}, // another agls
+		{"old --all-hosts=false abc-1", conn, "", file},   // one from before --raw
+		{"old abc-1", conn, "", file},                     // and before --all-hosts=false
+		{"old abc-1", conn, "/dev/pts/3", text},
+		{"old abc-1", "", "", text},
+		{"abc-1", conn, "", text}, // no older agls uses the new name
+		// a person logged in
+		{"old abc-1 -k fshell", conn, "", text},
+	} {
+		t.Setenv("SSH_CONNECTION", c.conn)
+		t.Setenv("SSH_TTY", c.tty)
+		var out strings.Builder
+		args, old := strings.CutPrefix(c.args, "old ")
+		command := trace
+		if old {
+			command = oldTraces
+		}
+		if err := command(strings.Fields(args), &out, io.Discard); err != nil || out.String() != c.want {
+			t.Errorf("%+v: %v, printed %q", c, err, out.String())
+		}
+	}
+	for _, args := range [][]string{{"-r", "-k", "user", "abc-1"}, {"-r", "-o", ".", "abc-1"}} {
+		if err := trace(args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "--raw") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// An older agls never asks for an index, so one over SSH isn't taken for its
+// request, which gets the whole file.
+func TestTracesIndexOverSSHIsFormatted(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
+	t.Setenv("SSH_TTY", "")
+	var stderr strings.Builder
+	err := oldTraces([]string{"0"}, io.Discard, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "starts at 1") || stderr.Len() > 0 {
+		t.Errorf("err %v, stderr %q", err, stderr.String())
 	}
 }

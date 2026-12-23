@@ -127,8 +127,8 @@ func noArgs(name, help string, args []string, stderr io.Writer) error {
 const versionHelp = `Print the version and whether there is a newer one on this machine's update channel.
 
   agls version                   this agls's version, and the channel's newest build
-  agls version --list [CHANNEL]  each channel's builds, newest first, and the repo they come from;
-                                 CHANNEL is release, rc or dev`
+  agls version --list [CHANNEL]  each channel's builds, newest first, and the repo they come
+                                 from; CHANNEL is release, rc or dev`
 
 // versionCommand prints this build's version and whether its channel has a newer one, or with
 // --list, each channel's builds. Failing to find out the newest is only a warning: the version
@@ -184,8 +184,10 @@ func versionCommand(args []string, stdout, stderr io.Writer) error {
 
 const updateHelp = `Install the newest build of this machine's update channel over this agls, if it is newer.
 
-  agls update                   the newest build of the channel ([update] channel in config.toml)
-  agls update --version V       that build, also an older one, or a prerelease such as v0.3.0-rc.1
+  agls update                   the newest build of the channel ("channel" under
+                                [update] in config.toml)
+  agls update --version V       that build, also an older one, or a prerelease such as
+                                v0.3.0-rc.1
 
 "agls version --list" lists each channel's builds.`
 

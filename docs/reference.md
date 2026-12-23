@@ -5,9 +5,10 @@ comes from. `agls help` describes every command and flag.
 
 ## Other machines
 
-`agls agents` lists this machine and uses no SSH. With `-a` it also runs `agls` over SSH on each of
-the others at once, and merges the results; the `MACHINE` column says where each agent is (`local`
-is this one). `agls sessions -a` needs an `agls` on the other machines that has `sessions`.
+`agls agents` lists this machine and uses no SSH, unless
+[`always_all_hosts`](#always-asking-every-machine) is on. With `-a` it also runs `agls` over SSH on
+each of the others at once, and merges the results; the `MACHINE` column says where each agent is
+(`local` is this one). `agls sessions -a` needs an `agls` on the other machines that has `sessions`.
 
 SSH runs non-interactively, so each machine needs key login and an already-trusted host key.
 Log in **as the account that runs the agents**: another account sees their processes but not their
@@ -51,9 +52,33 @@ rex = false
 The `incus` setting is gone: list those VMs under `hosts`, with any jump host set in
 `~/.ssh/config`.
 
+### Always asking every machine
+
+With this at the top of the config file, above any `[section]`, agls acts as if `-a` were given to
+`agents`, `sessions`, `trace` and `live`:
+
+```toml
+always_all_hosts = true
+```
+
+- `-a=false` (or `--all-hosts=false`) asks only this machine, for one run.
+- `-H HOST` asks only that machine, for one run.
+- `-c` (the current directory) always stays on this machine, and is an error with `-a` or `-H`.
+- `agls trace` uses it only with a session ID and without `-H`. It still looks on this machine
+  first, and asks the others only if the session isn't here.
+- It applies to commands run on this machine. When another machine's `agls` asks this one, it answers
+  only for itself, so machines that all have the setting don't ask each other in circles.
+- **Update a machine's agls before turning it on there.** One from before this setting ignores a
+  config file that has it, machines included.
+- An older agls can't say that it wants only one machine, so agls guesses: run over SSH without a
+  terminal, as exactly `agls agents --json`, `agls sessions --json` or `agls traces SESSION-ID`, it
+  ignores the setting and says so on stderr. If that's your own script, add `-a`.
+- **Before going back to an older agls,** remove the line, even if it's `false`. The older one ignores
+  the whole file over it, so it asks no other machines, and its `agls update` stops with an error.
+
 ### Faster repeat runs
 
-Most of the time `agls agents -a` takes is spent logging in to each machine (`live-traces -a` spends
+Most of the time `agls agents -a` takes is spent logging in to each machine (`live -a` spends
 it copying transcripts, so it gains little). With this in the config file, agls leaves its SSH
 connections open, and the next run uses them:
 
@@ -86,15 +111,51 @@ unreadable config file is also a warning, and no machines are found in it or the
 configures. The exit status is non-zero only if no machine answered; scripts that need every machine
 should check `hosts[].ok`.
 
-`agls traces -H HOST` goes straight to one machine. A name no source knows is used as an SSH
-destination, even if the config file can't be read.
+`agls trace` shows the conversation as colored text, also when its output isn't a terminal; `-r` prints
+the file as it is. `agls traces`, its name in older releases, still works, and older machines use it to
+ask this one for a file. They can't say that they want the file as it is, so over SSH without a terminal,
+exactly `agls traces SESSION-ID` (or with `--all-hosts=false`) prints it and says so on stderr.
+
+`-H HOST` on `agents`, `sessions`, `trace` and `live` goes straight to one machine and leaves out this one. A
+name no source knows is used as an SSH destination, even if the config file can't be read.
+
+## Tables
+
+`agls agents` and `agls sessions` list this machine first, then the others in alphabetical order. On
+each machine:
+
+- **Agents** are sorted by `CWD`, then session ID.
+- **Sessions** are sorted by `PROJECT`, with the most recently active first in each.
+  `-s last_active` puts the most recently active first whatever the project, and `-s session_id`
+  sorts by ID.
+
+Rows with no known folder come last on their machine. The order is that of the full paths. `#` is the
+row's number in this output; to name a session to another command, use its ID.
+
+The exception is `agls trace`. Where several agents run in the current directory, it lists them, and
+`agls trace 2` then prints the transcript of number 2 in that list. The numbers can change when an
+agent starts or ends, so scripts should use the session ID.
+
+`CWD` and `PROJECT` shorten home folders, and cut each folder above the last to its first letter (two
+for a hidden one, such as `.c`). A path still over 35 characters then shows only its first and last 16.
+Two different paths can look the same.
+
+| Shown | Means |
+| --- | --- |
+| `~/shop` | in your home folder, or on another machine, that of the user with your user name |
+| `~bob/shop` | in the home folder of `bob`: `/home/bob` or `/Users/bob` (`~root` is `/root`) |
+| `~/w/c/shop` | `~/work/clients/shop` |
+| `~/w/shop-fronten...a-very-long-name` | a long path, with the middle left out |
+
+`-r` (`--raw`) shows full paths, `UPTIME` and `LAST ACTIVE` in seconds, and `SIZE` in bytes. `--json`
+always has full paths and plain numbers.
 
 ## JSON output
 
 `agls agents --json` prints
 `{"generated_at_ms": ..., "hosts": [{"name", "source", "ok", "error"}], "sessions": [...]}`,
-one session per agent process, each with a `host` field. Sessions are grouped by machine and sorted
-by PID, followed by that machine's Codex background sessions. Values that aren't known are omitted.
+one session per agent process, each with a `host` field. Sessions are in
+the table's order (see [Tables](#tables)). Values that aren't known are omitted.
 
 | Field | Meaning |
 | --- | --- |
@@ -111,6 +172,21 @@ by PID, followed by that machine's Codex background sessions. Values that aren't
 
 `command` fields are full argument lists, so they include anything passed on a command line, such as
 a `claude -p` prompt. Review before sharing the output.
+
+`-c` compares `cwd` with the current directory, exactly: agents in its subdirectories don't count.
+`agls sessions -c` also keeps only live sessions, those that a running agent has open (`live` in
+`agls sessions --json`). For the ended ones too, use:
+
+```sh
+agls sessions -j | jq --arg dir "$PWD" '.sessions[] | select(.cwd == $dir)'
+```
+
+It's about this machine's current directory, so it can't go with `-a` or `-H`. To find a project's agents
+on every machine, use `agls agents -a -f '.project_name == "NAME"'`.
+
+`agls sessions -c` fails if agls can't tell which sessions are live, because it can't list the running
+agents or the open files of a running Codex. Without `-c`, `live` is left out where it isn't known, and
+that machine's `hosts[].live_error` says why.
 
 `-f` runs on each agent's JSON and only filters. To reshape the output, pipe `-j` into `jq`. Unknown
 values are absent, so give string functions a default:

@@ -2,7 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/itchyny/gojq"
 )
@@ -54,6 +58,35 @@ func applyFilter[T any](f *filter, items []T) ([]T, error) {
 		}
 	}
 	return kept, nil
+}
+
+func currentFlag(flags *flag.FlagSet) *bool {
+	return boolFlag(flags, "current", "c", "keep only those in the current directory")
+}
+
+// currentDirs returns the current directory, both as the shell names it and
+// with symlinks resolved, which is how agents mostly record theirs.
+func currentDirs() ([]string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("--current: %w", err)
+	}
+	dirs := []string{dir}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		dirs = append(dirs, real)
+	}
+	return dirs, nil
+}
+
+// inDirs keeps the items whose working directory is one of dirs, not below it.
+func inDirs[T any](dirs []string, items []T, cwd func(T) string) []T {
+	kept := []T{}
+	for _, item := range items {
+		if slices.Contains(dirs, cwd(item)) {
+			kept = append(kept, item)
+		}
+	}
+	return kept
 }
 
 func (f *filter) matches(item any) (bool, error) {

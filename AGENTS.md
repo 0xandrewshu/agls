@@ -9,12 +9,13 @@ does and how it's used.
 - One Go package at the repository root (`main`), with each file's tests beside it in `*_test.go`.
   `main.go` is the entry point and `agents` listing, `procs.go` finds the processes, `claude.go` and
   `codex.go` read each agent's session state, `sessions.go`, `traces.go` and `live.go` are the
-  `sessions`, `traces` and `live-traces` commands, `hosts.go`, `remote.go` and `remotetrace.go` reach
+  `sessions`, `trace` and `live` commands, `hosts.go`, `remote.go` and `remotetrace.go` reach
   other machines over SSH, `filter.go` runs the jq filters, `update.go` is `agls update` and `agls version`, and
   `releases.go` reads the builds of each update channel from GitHub.
-- `help.go` holds the text of `agls help`. Change it when a command or flag changes.
+- `help.go` holds the text of `agls help`. Change it when a command or flag changes. All help is wrapped
+  by hand at 95 columns, which a test checks.
 - `docs/trace-recipes.md` is embedded in the binary (`agls jq`). Its headings keep the form
-  `## "KEY" - DESCRIPTION`, and a test runs every recipe.
+  `## "KEY", "ALIAS" - DESCRIPTION` (the alias is optional), and a test runs every recipe.
 - `utils/release/external/install.sh` is embedded in the binary (`agls update`) and fetched by URL by
   users, so don't move it.
 - `utils/release/internal/` and `bin/release_cli.sh` cut a release. `docs/releasing.md` has the steps.
@@ -42,7 +43,7 @@ Run `make test` and `make lint` before committing. The pre-push hook also runs `
   first: MIT, BSD, Apache-2.0 and ISC are fine, copyleft and non-commercial ones are not.
 - agls only reads: it runs `ps`, `lsof`, `git` and `ssh`, and reads the agents' own state
   folders. It never changes an agent's files. Keep it that way.
-- Transcripts and command lines can hold secrets. `live-traces` leaves out command lines. Don't add
+- Transcripts and command lines can hold secrets. `live` leaves out command lines. Don't add
   output that could print one, and never put real transcripts, hostnames or paths in tests: use
   invented ones.
 - The Claude Code and Codex file layouts are internal and can change. Treat a parse failure as

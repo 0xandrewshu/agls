@@ -17,6 +17,9 @@ import (
 // config is ~/.config/agls/config.toml: which other machines `agls agents` asks, and which builds
 // `agls update` installs.
 type config struct {
+	// AlwaysAllHosts is as if --all-hosts were given to each command that has it; default false.
+	AlwaysAllHosts bool `toml:"always_all_hosts"`
+
 	Network   network      `toml:"network"`
 	Hosts     []hostEntry  `toml:"hosts"`
 	Discovery discovery    `toml:"discovery"`

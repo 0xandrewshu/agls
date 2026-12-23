@@ -17,8 +17,8 @@ work it out, and sometimes can't.
 | Session name | Yes | No |
 | Work with no terminal attached | Listed if it has its own process | Listed while busy, as `"background": true` |
 | List and print sessions, running or ended | Yes | Yes |
-| Ready-made trace filters (`-k`) | Yes | Yes, but some kinds of tool call may be missing |
-| `live-traces` | Yes | Yes, once matched; otherwise the agent is listed with an error |
+| Ready-made trace filters (`-k`) | Yes | Yes |
+| `live` | Yes | Yes, once matched; otherwise the agent is listed with an error |
 
 Other agents, such as Gemini CLI, Cursor or OpenCode, aren't listed. Neither is the Claude desktop
 app.
@@ -29,7 +29,7 @@ app.
 
 - **New releases can break things.** agls reads internal files that either tool can change. A field
   may be blank, or an agent may show no session, until agls catches up.
-- **Sub-agents** aren't listed, and the ready-made filters leave them out.
+- **Sub-agents** aren't listed, and the ready-made filters other than `raw` leave them out.
 - **Other config folders.** `agls sessions` looks only in `~/.claude` and `~/.codex`, or where
   `$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` point for agls itself.
 

@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,32 +15,42 @@ import (
 )
 
 const (
-	// liveFilter answers "what has each agent been doing?" without any flags.
-	liveFilter = "full_agents,last_10"
+	// liveFilter answers "what has each agent been doing?" without any flags. -k
+	// replaces its turns or all of it; see fillChain.
+	liveFilter = defaultBase + ",last_10"
 
 	// parallelTraces bounds how many transcripts are read at once. It's low as
 	// they can all be on one machine, whose sshd refuses logins beyond about 10.
 	parallelTraces = 8
 
-	liveSyntax = "agls live-traces [-a,--all-hosts] [-f,--filter-jq EXPR] [-t,--timeout 20s] " + formatSyntax + " [SESSION-ID...]"
-	liveHelp   = "Usage: " + liveSyntax + `
+	liveSyntax = "agls live [-a,--all-hosts | -H,--host HOST] [-f,--filter-jq EXPR] [-t,--timeout 20s]" +
+		syntaxBreak + formatSyntax
+	liveHelp = "Usage: " + liveSyntax + `
 
-Print one JSON document with what each running agent on this machine has been
-doing: by default, the user's prompts and the agent's replies in the last 10
-turns. Name sessions to include only those.
+Print one JSON document with what each running agent on this machine has been doing: by
+default, the user's prompts and the agent's replies in the last 10 turns. -k and -o
+reformat each agent's "trace"; the document around it stays JSON.
+
+With "always_all_hosts = true" in the config file, -a is the default; -a=false asks only this
+machine.
 
   -a, --all-hosts
       also include agents on the other machines, over SSH
+  -H, --host
+      ask only one machine: a name from the MACHINE column of "agls agents" or an SSH
+      destination; "local" is this one. Not with -a
   -f, --filter-jq
-      include only the agents for which this jq expression is true, such as
-      '.status == "busy"' (field names as in "agls agents --json")
+      include only the agents for which this jq expression is true, such as '.status == "busy"'
+      (field names as in "agls agents --json")
   -t, --timeout
-      with -a, longest to wait for each machine's list of agents (default 20s)
+      with -a or -H, longest to wait for each machine's list of agents (default 20s)
   -k, --jq-output-filter-key
-      what to show of each transcript, as for "agls traces" (default
-      ` + liveFilter + `)
+      what to show of each transcript, with the same keys as "agls trace".
+      Default: ` + liveFilter + `.
+      Without a base filter, it keeps the default one: last_20 means full_agents,last_20. With
+      one, such as user, it shows every turn unless you add a limit, as in user,last_20
   -o, --trace-output-jq
-      the same, with your own jq expression`
+      the same, with your own jq expression, and no limit on turns`
 )
 
 // LiveTrace is a running agent and the filtered part of its transcript. It
@@ -72,24 +80,28 @@ type liveOutput struct {
 	Sessions      []LiveTrace  `json:"sessions"`
 }
 
-// liveTraces is `agls live-traces`. An agent whose transcript can't be read is
+// liveTraces is `agls live`. An agent whose transcript can't be read is
 // still listed, with an error; the command fails only if that is all of them.
 func liveTraces(args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("agls live-traces", flag.ContinueOnError)
+	flags := flag.NewFlagSet("agls live", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, liveHelp) }
+	flags.Usage = func() { _, _ = fmt.Fprintln(flags.Output(), liveHelp) }
 	allHosts := allHostsFlag(flags)
+	host := hostFlag(flags)
 	expr := filterFlag(flags)
 	timeout := timeoutFlag(flags)
 	output := traceFormatFlags(flags)
-	ids, err := parseInterleaved(flags, args)
+	rest, err := parseTraceFlags(flags, args, stderr)
 	if err != nil {
 		return err
+	}
+	if len(rest) > 0 {
+		return fmt.Errorf("unexpected argument %q (for one session, use -f '.session_id == \"ID\"')", rest[0])
 	}
 	if *timeout <= 0 {
 		return errors.New("--timeout must be positive")
 	}
-	format, err := output.compile(liveFilter)
+	format, err := output.compile(liveFilter, liveFilter)
 	if err != nil {
 		return err
 	}
@@ -98,32 +110,25 @@ func liveTraces(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	if err := chooseHosts(flags, allHosts, stderr); err != nil {
+		return err
+	}
 	ssh := newSSHRunner(*timeout)
-	statuses, sessions, answered := gather(*allHosts, ssh, stderr, runningAgents)
+	statuses, sessions, answered, targets := gather(*allHosts, *host, ssh, stderr, runningAgents)
 	if answered == 0 {
 		return errors.New("no machine answered")
-	}
-	if sessions, err = withIDs(sessions, ids); err != nil {
-		if !*allHosts {
-			err = fmt.Errorf("%w; -a looks on the other machines too", err)
-		}
-		return err
 	}
 	if sessions, err = applyFilter(matching, sessions); err != nil {
 		return err
 	}
 
-	var targets []target
-	if slices.ContainsFunc(sessions, func(s Session) bool { return s.Host != localName }) {
-		// A broken config was already reported by gather.
-		targets, _, _, _ = remoteTargets()
-	}
 	traces := readTraces(sessions, format, func(s Session) (io.Reader, error) {
 		if s.Host == localName {
 			data, err := os.ReadFile(s.Transcript)
 			return bytes.NewReader(data), err
 		}
 		var data bytes.Buffer
+		// From the very machine that listed it, not one looked up again by name.
 		err := fetchTrace(selectTargets(targets, []string{s.Host})[0], s.SessionID, &data)
 		return &data, err
 	})
@@ -146,24 +151,6 @@ func liveTraces(args []string, stdout, stderr io.Writer) error {
 		return errors.New("no agent's transcript could be read")
 	}
 	return nil
-}
-
-// withIDs keeps the sessions with the given IDs, or all of them if none are
-// given. An ID that no running agent has is an error.
-func withIDs(sessions []Session, ids []string) ([]Session, error) {
-	if len(ids) == 0 {
-		return sessions, nil
-	}
-	var missing []string
-	for _, id := range ids {
-		if !slices.ContainsFunc(sessions, func(s Session) bool { return id != "" && s.SessionID == id }) {
-			missing = append(missing, fmt.Sprintf("%q", id))
-		}
-	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("no running agent has session %s (\"agls traces\" prints ended ones)", strings.Join(missing, ", "))
-	}
-	return slices.DeleteFunc(sessions, func(s Session) bool { return !slices.Contains(ids, s.SessionID) }), nil
 }
 
 // readTraces reads and filters every session's transcript, several at a time,

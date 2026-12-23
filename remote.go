@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -26,51 +27,68 @@ const (
 	defaultTimeout = 20 * time.Second
 	// remoteCommand finds agls where the installer puts it: a non-interactive
 	// shell often lacks ~/.local/bin on its PATH. It must ask for that machine
-	// only, or each one would go on to ask others. Releases without --all-hosts
-	// call it `ls` and ask everyone unless told "local", or have only `--json`,
-	// so the help text picks the form.
+	// only, or each one would go on to ask others: --all-hosts=false overrides
+	// always_all_hosts in its config. Releases without --all-hosts call it `ls`
+	// and ask everyone unless told "local", or have only `--json`, so the help
+	// text picks the form.
 	remoteCommand = `sh -c 'PATH="$HOME/.local/bin:$PATH"; export PATH; help=$(agls --help 2>&1); ` +
-		`case $help in *--all-hosts*) exec agls agents --json;; *"agls ls "*) exec agls ls --json local;; *) exec agls --json;; esac'`
+		`case $help in *--all-hosts*) exec agls agents --json --all-hosts=false;; *"agls ls "*) exec agls ls --json local;; *) exec agls --json;; esac'`
 
-	// usage must mention "--all-hosts", which remoteCommand looks for.
-	agentsSyntax = "agls agents [-a,--all-hosts] [-l,--all-columns] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s]"
-	agentsHelp   = "Usage: " + agentsSyntax + `
+	// syntaxBreak goes where a command's syntax would pass 95 columns, the width
+	// that all help is wrapped to.
+	syntaxBreak = "\n        "
+
+	// usage must mention "--all-hosts", "--current" and "agls traces ", which other
+	// machines' agls look for.
+	agentsSyntax = "agls agents [-a,--all-hosts | -H,--host HOST | -c,--current] [-l,--all-columns]" +
+		syntaxBreak + "[-r,--raw] [-j,--json] [-f,--filter-jq EXPR] [-t,--timeout 20s]"
+	agentsHelp = "Usage: " + agentsSyntax + `
 
 List the agents running on this machine.
 
+With "always_all_hosts = true" in the config file, -a is the default, except with -c; -a=false
+asks only this machine.
+
   -a, --all-hosts     also ask the other machines, over SSH
-  -l, --all-columns   add the PID and MEM columns
+  -H, --host          ask only one machine: a name from the MACHINE column or an SSH
+                      destination; "local" is this one. Not with -a
+  -c, --current       keep only the agents in the current directory itself, not its
+                      subdirectories. Only on this machine: not with -a or -H
+  -l, --all-columns   add the PID, UPTIME, MEM and MODEL columns
+  -r, --raw           show full paths, and with -l, UPTIME in seconds
   -j, --json          print JSON
-  -f, --filter-jq     keep only the agents for which this jq expression is true,
-                      such as '.status == "busy"' (field names as in --json)
-  -t, --timeout       with -a, longest to wait for each machine (default 20s)`
+  -f, --filter-jq     keep only the agents for which this jq expression is true, such as
+                      '.status == "busy"' (field names as in --json)
+  -t, --timeout       with -a or -H, longest to wait for each machine (default 20s)`
 
 	// helpTip ends both help texts.
 	helpTip = "Tip: prompt an agent with\n" +
-		"  Run `agls live-traces -k full_agents,last_5` to summarize what we've been working on."
+		"  Run `agls live -k full_agents,last_5` to summarize what we've been working on."
 
-	usage = `List the Claude Code and Codex agents running on this machine and others, and
-print their transcripts.
+	usage = `List Claude Code and Codex agents on this machine and others, and print their transcripts.
 
 Usage:
   ` + agentsSyntax + `
-      list the agents running on this machine, or with -a on all machines
+      list running agents
 
   ` + sessionsSyntax + `
-      list every transcript, running or ended, on this machine, or with -a on all
+      list every transcript, running or ended
 
   ` + tracesSyntax + `
-      print a session's transcript, with -a from whichever machine has it; without
-      an ID, that of the agent running in the current directory
+      print a transcript; without an ID, that of the agent in the current directory, or if
+      there are several, a list to pick an INDEX from. Default format:
+      -k ` + tracesFilter + ` (colored text)
 
   ` + liveSyntax + `
-      print what each running agent did in its last 10 turns, as one JSON document
+      print what each running agent has been doing, as JSON. Default format:
+      -k ` + liveFilter + ` (the last 10 turns)
 
 Other:
+  agls traces    the old name of agls trace
   agls version   print this version and whether there is a newer one
   agls update    install the latest release, if newer
-  agls jq        list ready-made filters for "agls traces -k"
-  agls help      describe every command and flag
+  agls jq        list the ready-made filters for -k
+  agls help      read for a more detailed reference than this message
 
 ` + helpTip
 )
@@ -80,6 +98,9 @@ type hostStatus struct {
 	Source string `json:"source"`
 	OK     bool   `json:"ok"`
 	Error  string `json:"error,omitempty"`
+	// LiveError is for `agls sessions`: why the machine can't say which of its
+	// sessions are live. Its list of them is still good.
+	LiveError string `json:"live_error,omitempty"`
 }
 
 type remoteOutput struct {
@@ -189,11 +210,18 @@ func queryHosts[T any](targets []target, ssh sshRunner, from source[T]) ([]hostS
 			statuses[i] = hostStatus{Name: t.Name, Source: t.Source}
 			data, err := ssh(t, from.command)
 			var reply struct {
-				Sessions []T `json:"sessions"`
+				Hosts    []hostStatus `json:"hosts"`
+				Sessions []T          `json:"sessions"`
 			}
+			var liveError string
 			if err == nil {
 				if jerr := json.Unmarshal(data, &reply); jerr != nil {
 					err = fmt.Errorf("unreadable reply: %w", jerr)
+				} else {
+					// It was asked only about itself. An agls before LiveError has none.
+					if len(reply.Hosts) == 1 {
+						liveError = reply.Hosts[0].LiveError
+					}
 				}
 			}
 			switch {
@@ -202,7 +230,7 @@ func queryHosts[T any](targets []target, ssh sshRunner, from source[T]) ([]hostS
 			case err != nil:
 				statuses[i].Error = err.Error()
 			default:
-				statuses[i].OK = true
+				statuses[i].OK, statuses[i].LiveError = true, liveError
 				for j := range reply.Sessions {
 					from.setHost(&reply.Sessions[j], t.Name)
 				}
@@ -218,33 +246,39 @@ func queryHosts[T any](targets []target, ssh sshRunner, from source[T]) ([]hostS
 	return statuses, items
 }
 
-// gather collects from this machine and, if allHosts, the others, and prints
-// warnings. answered counts the machines that replied.
-func gather[T any](allHosts bool, ssh sshRunner, stderr io.Writer, from source[T]) (statuses []hostStatus, items []T, answered int) {
+// gather collects from this machine and, if allHosts, the others, or from the one
+// named by host, and prints warnings. answered counts the machines that replied,
+// and targets are the other machines it asked.
+func gather[T any](allHosts bool, host string, ssh sshRunner, stderr io.Writer, from source[T]) (statuses []hostStatus, items []T, answered int, targets []target) {
 	items = []T{}
-	var targets []target
 	var failed []hostStatus
 	var warnings []string
 	// Not asked about other machines, don't go looking for them: that's how
 	// another agls asks us over SSH.
-	if allHosts {
+	switch {
+	case host != localName:
+		var t target
+		t, warnings = namedTarget(host)
+		targets = []target{t}
+	case allHosts:
 		var configErr error
 		targets, failed, warnings, configErr = remoteTargets()
 		if configErr != nil {
 			warnings = append(warnings, "config ignored: "+configErr.Error())
 		}
 	}
-
-	status := hostStatus{Name: localName, Source: localName, OK: true}
-	found, notes, err := from.local()
-	if err != nil {
-		status.OK, status.Error = false, err.Error()
+	if host == localName {
+		status := hostStatus{Name: localName, Source: localName, OK: true}
+		found, notes, err := from.local()
+		if err != nil {
+			status.OK, status.Error = false, err.Error()
+		}
+		for i := range found {
+			from.setHost(&found[i], localName)
+		}
+		statuses, items = append(statuses, status), append(items, found...)
+		warnings = append(warnings, notes...)
 	}
-	for i := range found {
-		from.setHost(&found[i], localName)
-	}
-	statuses, items = append(statuses, status), append(items, found...)
-	warnings = append(warnings, notes...)
 	remoteStatuses, remoteItems := queryHosts(targets, ssh, from)
 	statuses = append(append(statuses, remoteStatuses...), failed...)
 	items = append(items, remoteItems...)
@@ -259,7 +293,7 @@ func gather[T any](allHosts bool, ssh sshRunner, stderr io.Writer, from source[T
 			_, _ = fmt.Fprintf(stderr, "agls: warning: %s: %s\n", dash(s.Name), dash(s.Error))
 		}
 	}
-	return statuses, items, answered
+	return statuses, items, answered, targets
 }
 
 // runningAgents is what `agls agents` gathers.
@@ -293,13 +327,91 @@ func parseFlags(flags *flag.FlagSet, args []string) error {
 		return err
 	}
 	if flags.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q (to list other machines, use -a)", flags.Arg(0))
+		return fmt.Errorf("unexpected argument %q (to list other machines, use -a, or -H HOST for one)", flags.Arg(0))
 	}
 	return nil
 }
 
+// hostFlag defines --host and its shorthand.
+func hostFlag(flags *flag.FlagSet) *string {
+	host := flags.String("host", localName, "the only machine to ask")
+	flags.StringVar(host, "H", localName, "short for --host")
+	return host
+}
+
+// chooseHosts settles which machines to list, from the parsed flags and the
+// config. A named host wins over always_all_hosts, but can't go with -a. --current
+// is about a directory here, so it never goes to other machines.
+func chooseHosts(flags *flag.FlagSet, allHosts *bool, stderr io.Writer) error {
+	hostGiven := flagGiven(flags, "host", "H")
+	if f := flags.Lookup("current"); f != nil && f.Value.String() == "true" {
+		if *allHosts || hostGiven {
+			return errors.New("--current is this machine's current directory, so it can't go with --all-hosts or --host")
+		}
+		return nil
+	}
+	if hostGiven {
+		if *allHosts {
+			return errBothHosts
+		}
+		return nil
+	}
+	applyAlwaysAllHosts(flags, allHosts, stderr)
+	return nil
+}
+
+var errBothHosts = errors.New("use --all-hosts or --host, not both")
+
 func allHostsFlag(flags *flag.FlagSet) *bool {
 	return boolFlag(flags, "all-hosts", "a", "ask the other machines too")
+}
+
+// flagGiven says whether any of the names was on the command line.
+func flagGiven(flags *flag.FlagSet, names ...string) bool {
+	given := false
+	flags.Visit(func(f *flag.Flag) { given = given || slices.Contains(names, f.Name) })
+	return given
+}
+
+// applyAlwaysAllHosts sets allHosts from always_all_hosts in the config, unless
+// the parsed flags say it or an older agls is asking. If the config can't be
+// read, it warns and leaves this machine only.
+func applyAlwaysAllHosts(flags *flag.FlagSet, allHosts *bool, stderr io.Writer) {
+	// Not reading the config then also keeps another agls's request, which has
+	// --all-hosts=false, independent of it.
+	if flagGiven(flags, "all-hosts", "a") {
+		return
+	}
+	dir, err := configDir()
+	if err == nil {
+		var c config
+		c, err = loadConfig(dir)
+		*allHosts = c.AlwaysAllHosts
+	}
+	if *allHosts && fromOlderAgls(flags) {
+		*allHosts = false
+		_, _ = fmt.Fprintln(stderr, "agls: warning: always_all_hosts ignored, as this looks like a request from an older agls; -a asks every machine")
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "agls: warning: config ignored:", dash(err.Error()))
+	}
+}
+
+// fromOlderAgls guesses whether another machine's agls from before
+// --all-hosts=false is asking. That one wants this machine only but can't say
+// so: it runs exactly "agents --json", "sessions --json" or "traces ID", over SSH
+// without a terminal. sshd sets SSH_TTY only for a session that has one.
+func fromOlderAgls(flags *flag.FlagSet) bool {
+	if os.Getenv("SSH_CONNECTION") == "" || os.Getenv("SSH_TTY") != "" {
+		return false
+	}
+	switch flags.Name() {
+	case "agls agents", "agls sessions":
+		return flags.NFlag() == 1 && flagGiven(flags, "json")
+	case oldTracesName: // the caller checks that there's an ID
+		return flags.NFlag() == 0
+	}
+	return false
 }
 
 func timeoutFlag(flags *flag.FlagSet) *time.Duration {
@@ -307,6 +419,9 @@ func timeoutFlag(flags *flag.FlagSet) *time.Duration {
 	flags.DurationVar(timeout, "t", *timeout, "short for --timeout")
 	return timeout
 }
+
+// argumentSource is the source of a target that only the command line names.
+const argumentSource = "argument"
 
 // selectTargets narrows to the named machines. A name no source knows is used
 // as an SSH destination, so any host can be asked directly.
@@ -320,10 +435,32 @@ func selectTargets(targets []target, names []string) []target {
 		if i >= 0 {
 			out = append(out, targets[i])
 		} else {
-			out = append(out, target{Name: name, Source: "argument", Dest: name})
+			out = append(out, target{Name: name, Source: argumentSource, Dest: name})
 		}
 	}
 	return dedupe(out)
+}
+
+// namedTarget finds the machine that --host names, with what to warn about. If a
+// source couldn't be read, a name taken as an SSH destination may be one that it
+// has for another machine, so that's a warning. Other machines' problems aren't.
+func namedTarget(host string) (target, []string) {
+	targets, failed, _, configErr := remoteTargets()
+	t := selectTargets(targets, []string{host})[0]
+	return t, namedTargetWarnings(t, failed, configErr)
+}
+
+func namedTargetWarnings(t target, failed []hostStatus, configErr error) []string {
+	var warnings []string
+	if configErr != nil {
+		warnings = append(warnings, "config ignored: "+configErr.Error())
+	}
+	if t.Source == argumentSource {
+		for _, f := range failed {
+			warnings = append(warnings, fmt.Sprintf("%s: %s; using %s as an SSH destination", f.Name, f.Error, t.Name))
+		}
+	}
+	return warnings
 }
 
 // listAgents is `agls agents`: the agents on this machine or on all of them. A
@@ -333,7 +470,10 @@ func listAgents(args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(stderr)
 	asJSON := boolFlag(flags, "json", "j", jsonHelp)
 	allHosts := allHostsFlag(flags)
+	host := hostFlag(flags)
+	current := currentFlag(flags)
 	full := boolFlag(flags, "all-columns", "l", fullHelp)
+	raw := boolFlag(flags, "raw", "r", rawHelp)
 	expr := filterFlag(flags)
 	timeout := timeoutFlag(flags)
 	flags.Usage = func() { _, _ = fmt.Fprintln(stderr, agentsHelp) }
@@ -349,18 +489,36 @@ func listAgents(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	statuses, sessions, answered := gather(*allHosts, newSSHRunner(*timeout), stderr, runningAgents)
+	var dirs []string
+	if *current {
+		if dirs, err = currentDirs(); err != nil {
+			return err
+		}
+	}
+
+	if err := chooseHosts(flags, allHosts, stderr); err != nil {
+		return err
+	}
+	statuses, sessions, answered, _ := gather(*allHosts, *host, newSSHRunner(*timeout), stderr, runningAgents)
+	if *current {
+		sessions = inDirs(dirs, sessions, func(s Session) string { return s.CWD })
+	}
 	if sessions, err = applyFilter(matching, sessions); err != nil {
 		return err
 	}
+	sortAgents(sessions)
 
 	switch {
 	case *asJSON:
 		err = writeJSON(stdout, remoteOutput{GeneratedAtMS: time.Now().UnixMilli(), Hosts: statuses, Sessions: sessions})
 	case len(sessions) > 0:
-		err = printTable(stdout, sessions, *full)
+		err = printTable(stdout, sessions, *full, *raw)
 	case answered > 0 && matching != nil:
 		_, err = fmt.Fprintln(stdout, noMatch)
+	case answered > 0 && *current:
+		_, err = fmt.Fprintln(stdout, "No agents in the current directory.")
+	case answered > 0 && *host != localName:
+		_, err = fmt.Fprintf(stdout, "No running Claude or Codex agents on %s.\n", dash(*host))
 	case answered > 0 && !*allHosts:
 		_, err = fmt.Fprintln(stdout, "No running Claude or Codex agents on this machine. -a asks the others too.")
 	case answered > 0:

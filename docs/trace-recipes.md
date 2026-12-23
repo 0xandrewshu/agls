@@ -1,39 +1,50 @@
 # Formatting traces with jq
 
-`agls traces -o EXPR [SESSION-ID]` runs a jq expression on a session's
+`agls trace -o EXPR [SESSION-ID|INDEX]` runs a jq expression on a session's
 transcript. The input is a list of every JSON line in the file, unchanged, so
 these depend on how Claude Code and Codex write transcripts. Those are internal
 formats and can change between releases. Each base filter below works on both.
 
 Get a session ID from `agls sessions`; add `-a` to look on other
 machines too, or `-H HOST` for one you name.
-Without an ID, `agls traces` picks the agent running in the current directory.
+Without an ID, `agls trace` picks the agent running in the current directory.
+Without `-k` or `-o`, it uses `-k full_agents,fmt_shell`.
 
-To use these, give `agls traces -k` one base filter, then any addons, separated by
-commas. They apply from left to right, and a `format_` addon goes last:
+To use these, give `agls trace -k` one base filter, then any addons, separated by
+commas. They apply from left to right, and a `fmt_` addon goes last:
 
 ```sh
-agls traces -k full_agents SESSION-ID
-agls traces -k full_agents,last_10,format_shell SESSION-ID
+agls trace -k full_agents SESSION-ID
+agls trace -k full_agents,last_10,fmt_shell SESSION-ID
 ```
 
-`agls jq` lists the keys. To change a filter or a chain of them, save its jq
+Most keys have a short alias, given after the key in the headings below, so this
+is the same as the last one:
+
+```sh
+agls trace -k full,l10,fshell SESSION-ID
+```
+
+The base filter can be left out, which means `full_agents`: `-k l10,fshell` is the
+same again. In `agls live`, `-k` with no turn addon either also keeps its limit
+of 10 turns, so `-k fshell` there means `full_agents,last_10,fmt_shell`.
+
+`agls jq` lists the keys and aliases. To change a filter or a chain of them, save its jq
 script, edit the file and pass its contents to `-o`. Keep the double quotes, or
 the shell splits the script into words:
 
 ```sh
 agls jq -o full_agents,last_10 > my-filter.jq
-agls traces -o "$(cat my-filter.jq)" SESSION-ID
+agls trace -o "$(cat my-filter.jq)" SESSION-ID
 ```
 
 # Base filters
 
-Each picks what to show from a transcript and outputs JSON lines (JSONL), one
-record per message or tool call:
+Each picks what to show from a transcript and outputs JSON lines (JSONL). Except
+for `raw`, that is one record per message:
 
 ```json
 {"turn": 1, "role": "user", "text": "List the files"}
-{"turn": 1, "role": "tool", "name": "Bash", "input": {"command": "ls"}}
 {"turn": 1, "role": "agent", "text": "There are three."}
 ```
 
@@ -62,7 +73,7 @@ def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 e
 number(.[] | said) | select(.role == "user")
 ```
 
-## "full_agents" - The user's prompts and the agent's full replies
+## "full_agents", "full" - The user's prompts and the agent's full replies
 
 Leaves out tool calls and results, thinking, sub-agents, and text the harness
 inserted as if from the user.
@@ -84,7 +95,7 @@ def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 e
 number(.[] | said)
 ```
 
-## "short_agents" - The user's prompts, with the agent's replies shortened
+## "short_agents", "short" - The user's prompts, with the agent's replies shortened
 
 Everything the agent said in a turn is joined into one record, then cut to its
 first and last 100 characters.
@@ -110,9 +121,13 @@ def short: if length <= 200 then . else "\(.[:100])\n  [...]\n  \(.[-100:])" end
    | {turn: .[0].turn, role: "agent", text: (map(.text) | join("\n") | short)})
 ```
 
-## "tool_calls" - Only the agent's tool calls
+## "raw" - Every line of the transcript, with its turn
 
-One record per call: the tool and its input. Results aren't shown.
+Everything the agent wrote to the file: tool calls and results, thinking,
+sub-agents and the harness's own records. Each line is as it was, plus its
+`turn`, so that addons such as `last_N` work. The `fmt_` addons don't, as these
+lines have no `role` or `text`. For the file exactly as it is, use
+`agls trace -r` instead.
 
 ```jq
 def text: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
@@ -126,23 +141,16 @@ def said:
   elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {role: "agent", text: (.payload.item.content | text)}
   else empty end
   | select(.text != "");
-def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 else . end; {turn: .} + $r);
-def call:
-  if .type == "assistant" then
-    .message.content[] | select(.type == "tool_use") | {role: "tool", name, input}
-  elif .type == "response_item" and (.payload.type == "function_call" or .payload.type == "custom_tool_call") then
-    .payload | {role: "tool", name, input: (.input // .arguments)}
-  else empty end;
 
-number(.[] | said, call) | select(.role == "tool")
+foreach .[] as $line (0; if any($line | said; .role == "user") then . + 1 else . end; $line + {turn: .})
 ```
 
 # Addons
 
 Each takes the list of a base filter's records. `first_N` and `last_N` output
-records again, so others can follow them; `format_` addons output text.
+records again, so others can follow them; `fmt_` addons output text.
 
-## "first_N" - Only the first N turns, such as first_10
+## "first_N", "fN" - Only the first N turns, such as first_10
 
 N is a whole number from 1 to 100, which starts the script. Counts only turns the
 base filter has a record for.
@@ -152,7 +160,7 @@ base filter has a record for.
 | ([.[].turn] | unique | .[:$n]) as $keep | .[] | select(.turn | IN($keep[]))
 ```
 
-## "last_N" - Only the last N turns, such as last_10
+## "last_N", "lN" - Only the last N turns, such as last_10
 
 N is a whole number from 1 to 100, which starts the script. Counts only turns the
 base filter has a record for.
@@ -162,32 +170,29 @@ base filter has a record for.
 | ([.[].turn] | unique | .[-$n:]) as $keep | .[] | select(.turn | IN($keep[]))
 ```
 
-## "format_text" - Plain text, for reading or saving to a file
+## "fmt_text", "ftext" - Plain text, for reading or saving to a file
 
-Each record as `user:`, `agent:` or `tool:` and its text. Control characters in
+Each record as `user:` or `agent:` and its text. Control characters in
 the conversation become `?`.
 
 ```jq
 def clean: explode | map(if (. < 32 and . != 9 and . != 10) or (. >= 127 and . < 160) then 63 else . end) | implode;
-def content: if .role == "tool" then "\(.name) \(.input | if type == "string" then . else tojson end)" else .text end | clean;
 
-.[] | "\(.role): \(content)" + (if .role == "tool" then "" else "\n" end)
+.[] | "\(.role): \(.text | clean)\n"
 ```
 
-## "format_shell" - Text for the terminal, with colors
+## "fmt_shell", "fshell" - Text for the terminal, with colors
 
-Like `format_text`, with colored labels and the user's prompts on a dark grey
+Like `fmt_text`, with colored labels and the user's prompts on a dark grey
 background. The grey is filled in before each line's text, because filling after
 it can erase the last character of a line as wide as the terminal.
 
 ```jq
 def clean: explode | map(if (. < 32 and . != 9 and . != 10) or (. >= 127 and . < 160) then 63 else . end) | implode;
-def content: if .role == "tool" then "\(.name) \(.input | if type == "string" then . else tojson end)" else .text end | clean;
 def color(codes): "\u001b[\(codes)m";
 def grey: split("\n") | map(color("97;48;5;237") + "\u001b[K" + . + color("0")) | join("\n");
 
 .[]
-| if .role == "user" then color("1;32") + "user:" + color("22;97") + " \(content)" | grey + "\n"
-  elif .role == "tool" then color("1;33") + "tool:" + color("0") + " \(content)"
-  else color("1;36") + "\(.role):" + color("0") + " \(content)\n" end
+| if .role == "user" then color("1;32") + "user:" + color("22;97") + " \(.text | clean)" | grey + "\n"
+  else color("1;36") + "\(.role):" + color("0") + " \(.text | clean)\n" end
 ```
