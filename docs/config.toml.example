@@ -15,6 +15,12 @@
 # before going back to an agls from before this setting.
 always_all_hosts = false
 
+# Print the links of "agls summary" as short labels that open them, as if
+# --short-urls (-s) were given. For full links once, give -s=false. Keep this
+# line above the first [section] too, and as above, update agls first and remove
+# the line before going back.
+summary_short_url = false
+
 # Machines to ask with -a or always_all_hosts. Repeat the block for each one,
 # with a different name: of two with the same name or destination, only the first
 # is asked. These win over the same machine found under [discovery].
@@ -47,8 +53,8 @@ rex = true
 [summary]
 
 # Let a model write what "agls summary" prints. It sends an excerpt of each
-# running agent's conversation, Codex's too, to Anthropic through the "claude"
-# command, and uses its login and quota. Conversations can hold secrets. When
+# running agent's conversation, Codex's too, the prompts it has scheduled and its
+# blocker and plan URLs, to Anthropic through the "claude" command, and uses its login and quota. Conversations can hold secrets. When
 # false, "agls summary" sends nothing and quotes each conversation instead.
 # Summaries are saved in agls's cache folder until a day after their last use.
 # First update every agls that reads this file: one from before this setting

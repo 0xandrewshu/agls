@@ -189,36 +189,89 @@ agls live
 
 agls summary
 
-  Prints a few lines on each running agent on this machine: its state, project, machine,
-  branch, agent and when it was last active, then what it's doing. Those waiting for you come
-  first, and those at work last. For the conversations themselves, use "agls live".
+  Lists what each running agent on this machine needs from you, with the links to answer it.
+  For the conversations themselves, use "agls live".
 
-  With "enable_ai = true" under [summary] in the config file, a model writes them:
-    Doing   what the agent is working on, and how far it got
-    Needs   what it's waiting for you to decide, answer or do
+  With "enable_ai = true" under [summary] in the config file, a model sorts them into groups,
+  each agent on one line:
+    QUICK            waiting for something that takes a few minutes
+    LONG             waiting for something that needs a sitting, such as labelling
+    NOT SUMMARIZED   the model said nothing about it
+    WAITING ON A JOB needs nothing from you, and will go on by itself
+    WORKING          at work, with what it's doing
+    NOTHING NEEDED   named only, unless given -v
+  A waiting agent's line starts with a word for what it needs first: Decision, Approve, Label,
+  Review, Answer, Login, Secret, Manual, Run or Spend, or another if the model finds none fits.
+  Then it says what, and how many more there are. With -s, what a question or action link asks
+  for starts with such a word too. In each group, agents on machines where no
+  agent is working come first, then those last active longest ago. The first line names those
+  machines, of those that answered.
+
+  A job is a background command, monitor, cron job, wakeup or background agent that Claude
+  Code started, and that its transcript doesn't show as ended. Those from before the agent's
+  process started (except durable cron jobs), monitors past their time limit and one-time jobs
+  past their time are left out. A command or monitor of an agent with no child process "may be
+  dead". A machine with a job that may still run isn't named as having nothing working; with
+  -f, only the agents shown count. Jobs that Claude Code didn't start, such as in the system's
+  crontab, and Codex's aren't seen, nor those on a machine whose agls is older.
+
+  Each job has a line with its kind, its schedule or when it started, and what it does: the
+  description that Claude Code recorded, or for a cron job or wakeup, the model's few words on
+  its prompt, so only with "enable_ai". A job's command is never read.
+
+  Below a line are the links in the agent's conversation, in full: every gad question or action
+  ("blocker") and plan URL in the replies to the last prompt that has any, and every pull
+  request URL there, or else those of the latest message with one. They are matched in the
+  text, not written by the model. A link keeps its scheme, host, port and path, and no query;
+  only a blocker link keeps its fragment. Any host matches and nothing is checked, so look at
+  where a link goes before following it. One that has since been dealt with still shows.
   It runs "claude", once for every few agents, with the haiku model and no tools, and uses its
   login and quota. This sends the first turn and the last 3 of each conversation, Codex's too
-  and with long messages cut, to Anthropic. They can hold secrets.
+  and with long messages cut, the prompts of pending cron jobs and wakeups, and blocker and
+  plan URLs, to Anthropic.
+  They can hold secrets.
 
   Summaries are saved in summaries.json in agls's cache folder (~/.cache/agls, or on macOS
   ~/Library/Caches/agls), which only you can read, and used again until the conversation
   changes. Each run deletes those not used for a day. Delete the file to have all written anew.
 
   Without the setting, which is the default, nothing is sent. It then says how to turn it on,
-  and quotes the conversation instead, as it also does if claude fails:
+  and lists each agent with its state, project, machine, branch, links and a quote from the
+  conversation instead, as it also does if claude fails for all of them:
     Asked   the user's last prompt
     Said    the last line of the agent's reply to it
 
+  -v, --verbose
+      With summaries, also print each agent's branch and CLI, what a waiting one is doing and
+      all it needs, and list those that need nothing in full.
+
+  -s, --short-urls
+      On a terminal, print each link as a short label that opens it: the repository and number
+      of a pull request, or the plan's name, with the question's number or the end of its ID.
+      With "enable_ai", a question, action or plan link is followed by the model's few words on
+      what it asks or is for. It uses OSC 8 hyperlinks, which iTerm2, kitty, WezTerm, Ghostty,
+      Windows Terminal and GNOME Terminal support, among others. A terminal without them shows
+      only the label.
+      "summary_short_url = true" at the top of the config file makes -s the default, and
+      -s=false prints full URLs for one run. Update agls before adding it: an older one ignores
+      the whole file.
+      Piped output and --json keep the full URLs.
+
   -j, --json
-      Print JSON instead, in the same order. Unknown values are absent:
+      Print JSON instead, ordered waiting first and at work last. Unknown values are absent:
       {"generated_at_ms", "hosts": [{"name", "source", "ok", "error"}],
        "sessions": [{"agent": {"host", "agent_cli", "model", "status", "pid", "elapsed_secs",
                                "cwd", "project_name", "git_branch"},
                      "session": {"session_id", "session_match", "name", "transcript_path",
                                  "size_bytes", "modified_at_ms"},
-                     "state", "doing", "needs", "asked", "said", "error"}]}
-      "state" is the heading in lower case. "doing" and "needs" are there only if a model wrote
-      them, with "needs" empty if the agent needs nothing; otherwise "asked" and "said" are.
+                     "state", "doing", "needs", "asks": [{"kind", "ask"}], "effort",
+                     "links": [{"kind", "url", "about", "ask_kind"}],
+                     "jobs": [{"kind", "since_ms", "schedule", "next_ms",
+                               "about", "doubtful"}],
+                     "asked", "said", "error"}]}
+      "state" is waiting, working, idle, shell or unknown. "doing" and "needs" are there only
+      if a model wrote them, with "needs" empty if the agent needs nothing; otherwise "asked"
+      and "said" are. "effort" is quick or long, and "kind" of a link blocker, plan or pr.
         agls summary -j | jq -r '.sessions[] | select(.state == "waiting") | .needs'
 
   -a, -H, -f, -t work as for agents. -f sees an agent as "agls agents --json" shows it, not as

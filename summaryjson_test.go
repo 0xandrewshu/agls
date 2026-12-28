@@ -9,7 +9,7 @@ import (
 
 func TestSummaryRecords(t *testing.T) {
 	entries := testEntries()
-	entries[1].ai = &aiSummary{2, "Adding a\ntest", ""}
+	entries[1].ai = &aiSummary{N: 2, Doing: "Adding a\ntest"}
 	entries[1].SessionID, entries[1].Transcript = "abc-1", "/t/abc-1.jsonl"
 	sortSummary(entries)
 	records := summaryRecords(entries)

@@ -189,18 +189,28 @@ agls agents -f '(.model // "") | startswith("claude-")'
 
 ## Summaries
 
-`agls summary` prints a few lines per running agent, those waiting for you first:
+`agls summary` lists what each running agent needs from you, with the links to answer it:
 
 ```console
 $ agls summary
-2 agents: 1 waiting, 1 working
+4 agents: 2 waiting, 1 idle, 1 working · nothing working on: buildbox
 
-WAITING  api · local · fix/login · claude · last active 6m ago
-  Doing  Fixing the login redirect loop; tests pass
-  Needs  Pick whether old sessions are kept or signed out
+QUICK (1, a few minutes each)
+  PROJECT    MACHINE   LAST ACTIVE  NEEDS
+  api        local     6m           Decision: keep old sessions or sign them out (+1 more)
+      blocker  http://gad.example:8989/plans/2026-01-02-login#blockers-B1
+      plan     http://gad.example:8989/plans/2026-01-02-login
 
-WORKING  docs-site · local · main · codex · last active 8s ago
-  Doing  Replacing the search index
+LONG (1, needs a sitting)
+  PROJECT    MACHINE   LAST ACTIVE  NEEDS
+  evals      buildbox  2d03h        Label: 40 error and skill pairs
+
+WORKING (1)
+  PROJECT    MACHINE   LAST ACTIVE  DOING
+  docs-site  local     8s           Replacing the search index
+      PR       https://github.com/example/docs-site/pull/12
+
+NOTHING NEEDED (1): web (local)
 ```
 
 That is with a model, which is off by default. To turn it on:
@@ -211,20 +221,47 @@ enable_ai = true
 ```
 
 - **What it sends:** for each running agent, its machine's name, status, project and branch, and the first turn and last
-  3 of its conversation, with long messages cut. Tool calls and their results are left out. It goes to
+  3 of its conversation, with long messages cut, the prompts of its pending cron jobs and wakeups, and its blocker and plan URLs.
+  Other tool calls and results are left out. It goes to
   Anthropic, also for Codex agents and those on other machines, and isn't checked for secrets.
 - **How:** several runs of `claude -p` at once, each for about 5 agents, with the `haiku` model, no tools and no saved session.
   It uses that command's login and quota, or an API key if you've set one up. It needs a Claude Code that
   has `--safe-mode`.
-- **As JSON:** `agls summary --json` prints the same agents in the same order (see
+- **Groups:** `QUICK` is something you can do in a few minutes and `LONG` needs a sitting, as the model judges
+  it. In each, agents on machines where no agent is working come first, then those last active longest ago.
+  `NOTHING NEEDED` only names its agents. `-v` lists them in full, and adds each agent's branch, what it's doing
+  and everything it needs.
+- **Jobs:** an agent that needs nothing but has a job pending is under `WAITING ON A JOB`, with what it's waiting
+  for, such as `1 background command (2h10m), 1 cron job (every 30 minutes)`. The times are since the job started.
+  A job is a background command, monitor, cron job, wakeup or background agent that Claude Code's transcript shows
+  as started and not ended. Those from before the agent's process started (except durable cron jobs), monitors past
+  their time limit and one-time jobs past their time are left out. A command or monitor of an agent with no child
+  process `may be dead`, and doesn't count: otherwise a machine with a pending job isn't named as having nothing
+  working. With `-f`, only the jobs of the agents shown count. Not seen: the system's `crontab`, `nohup`, CI runs,
+  Codex's jobs, and those on a machine whose agls is older. Each job has a line with its kind, its
+  schedule or when it started, and what it does: the description Claude Code recorded, or for a cron job or wakeup, the
+  model's few words on its prompt, so only with `enable_ai`. A job's command is never read.
+- **Links** are matched in the conversation, not written by the model: every gad question, action and plan URL in the
+  replies to the last prompt that has any, and every pull request URL there, or else those of the latest message
+  with one. A link keeps its scheme, host, port and path, and no query; only a blocker link keeps its fragment. Any
+  host matches and nothing is checked, so look at where a link goes before following it. A link can be to something
+  you've since dealt with. They are shown with `enable_ai` off too.
+- **Short links:** `-s` prints each link on a terminal as a short label that opens it, such as `login B1` or
+  `docs-site#12`, using OSC 8 hyperlinks. With `enable_ai`, a blocker or plan link is followed by the model's few words
+  on what it asks or what the plan is for, from the conversation. iTerm2, kitty, WezTerm, Ghostty, Windows Terminal and GNOME Terminal support
+  them, among others. A terminal without them shows only the label, with no URL. Piped output keeps full URLs. To make `-s` the default, put
+  `summary_short_url = true` at the top of the config file, above any `[section]`; `-s=false` prints full URLs for one
+  run. Update agls before adding it: an older one ignores the whole file.
+- **As JSON:** `agls summary --json` prints the same agents, waiting first and at work last (see
   [below](#summaries-as-json)).
 - **Saved summaries:** each is kept in `~/.cache/agls/summaries.json` (`$XDG_CACHE_HOME/agls`, or
   `~/Library/Caches/agls` on macOS), which only your account can read. It's used again until that
   conversation, or the agent's status or branch, changes. Each run of `agls summary` deletes those not
   used for a day, also with `enable_ai` off. To have them all written anew, delete the file.
-- **Off, or if `claude` fails,** the lines are `Asked`, your last prompt, and `Said`, the last line of the
-  agent's reply to it. An agent waiting for an answer then shows as `IDLE`, like one that's done.
-- **On a terminal,** a line on stderr shows how far it is, and the headings have colors, unless
+- **Off, or if `claude` fails for every agent,** there are no groups: each agent is listed with `Asked`, your last
+  prompt, `Said`, the last line of the agent's reply to it, and its links. An agent waiting for an answer then shows as
+  `IDLE`, like one that's done.
+- **On a terminal,** a line on stderr shows how far it is, and the output has colors, unless
   `$NO_COLOR` is set. The time goes from green, for the last 5 minutes, to grey, for over a day ago.
 - **"Last active"** is when the transcript was last written to, as in `agls sessions`. It's left out if it
   isn't known.
@@ -259,7 +296,10 @@ enable_ai = true
       },
       "state": "waiting",
       "doing": "Fixing the login redirect loop; tests pass",
-      "needs": "Pick whether old sessions are kept or signed out"
+      "needs": "Decision: keep old sessions or sign them out",
+      "asks": [{"kind": "decision", "ask": "keep old sessions or sign them out"}],
+      "effort": "quick",
+      "links": [{"kind": "plan", "url": "http://gad.example:8989/plans/2026-01-02-login"}]
     }
   ]
 }
@@ -267,10 +307,16 @@ enable_ai = true
 
 - **Fields** mean the same as [above](#json-output), and values that aren't known are omitted.
   `size_bytes` is the whole transcript file.
-- **`state`** is the heading in lower case, such as `waiting`, `idle` or `working`; `status` is what the
-  agent itself records.
+- **`state`** is `waiting`, `working`, `idle`, `shell` or `unknown`; `status` is what the agent itself records.
 - **`doing` and `needs`** are there only if a model wrote them, and `needs` is `""` if the agent needs
   nothing. Otherwise `asked` and `said` are there instead, once there are messages.
+- **`asks` and `effort`** are there for an agent that needs something. Each ask's `kind` is a word for what you do:
+  `decision`, `approve`, `label`, `review`, `answer`, `login`, `secret`, `manual`, `run` or `spend`, or another word
+  if the model finds none fits. `effort`, for the first one, is `quick` or `long`. A blocker link's `ask_kind` is
+  such a word too.
+- **`links`** have a `kind` of `blocker`, `plan` or `pr`, and `about` if a model said what it's for.
+- **`jobs`** have a `kind` of `bg`, `monitor`, `cron`, `wakeup` or `agent`, the time they started, and if there is one a
+  `schedule`, the time of the `next_ms` run, what it does in `about`, and `doubtful`.
 - **`error`** says why a conversation couldn't be read.
 - `-f` sees each agent as `agls agents --json` shows it, so `.status`, not `.agent.status`.
 

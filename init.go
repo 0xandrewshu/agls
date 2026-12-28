@@ -120,7 +120,8 @@ func askInit(in io.Reader, out io.Writer) (a initAnswers, err error) {
 		return a, err
 	}
 	_, _ = fmt.Fprint(out, "\n\"agls summary\" can have Claude write what each agent is doing and needs from you. That sends\n"+
-		"excerpts of your agents' conversations, which can hold secrets, to Anthropic, and uses your\n"+
+		"excerpts of your agents' conversations, their scheduled prompts and their plan links, which\n"+
+		"can hold secrets, to Anthropic, and uses your\n"+
 		"claude login and quota. Codex currently can't write the summaries.\n")
 	a.ai, err = askYesNo(lines, out, "Would you like to use Claude to perform AI summaries of traces?")
 	return a, err

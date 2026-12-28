@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -25,7 +26,7 @@ func TestSummaryCache(t *testing.T) {
 		c.fill(entries)
 		err := addSummaries(entries, func(request []byte) ([]aiSummary, error) {
 			asked++
-			return []aiSummary{{1, "shop", ""}, {2, "api", "answer"}}, nil
+			return []aiSummary{{N: 1, Doing: "shop"}, {N: 2, Doing: "api", Asks: []aiAsk{{"answer", "it"}}}}, nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -34,7 +35,7 @@ func TestSummaryCache(t *testing.T) {
 		if err := c.save(at); err != nil {
 			t.Fatal(err)
 		}
-		if entries[1].ai == nil || entries[1].ai.Doing != "api" || entries[1].ai.Needs != "answer" || entries[2].ai != nil {
+		if entries[1].ai == nil || entries[1].ai.Doing != "api" || len(entries[1].asks()) != 1 || entries[2].ai != nil {
 			t.Errorf("summaries: %+v, %+v", entries[1].ai, entries[2].ai)
 		}
 		return asked
@@ -92,6 +93,15 @@ func TestSummaryCache(t *testing.T) {
 	}
 	if err := c.save(now.Add(25 * time.Hour)); err != nil || len(c.entries) != 0 {
 		t.Errorf("saved %d summaries that are too old, %v", len(c.entries), err)
+	}
+
+	// An earlier agls saves an entry without the fields it doesn't know, under the old name.
+	writeFile(t, path, `{"local/api-1":{"input":"`+inputHash(agents()[1])+`","doing":"api","used_at_ms":`+
+		strconv.FormatInt(now.UnixMilli(), 10)+`}}`)
+	stale := agents()
+	loadSummaryCache(path, now).fill(stale)
+	if stale[1].ai != nil {
+		t.Error("used an entry that another version wrote")
 	}
 
 	for _, broken := range []string{"oops", "null", "[]"} {

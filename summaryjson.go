@@ -19,13 +19,36 @@ type summaryRecord struct {
 	Session summarySession `json:"session"`
 	State   string         `json:"state"`
 	// Doing and Needs are nil unless a model wrote them. Needs is then "" for an
-	// agent that needs nothing.
-	Doing *string `json:"doing,omitempty"`
-	Needs *string `json:"needs,omitempty"`
+	// agent that needs nothing, and Asks and Effort are only there if it's not.
+	Doing  *string      `json:"doing,omitempty"`
+	Needs  *string      `json:"needs,omitempty"`
+	Asks   []aiAsk      `json:"asks,omitempty"`
+	Effort string       `json:"effort,omitempty"`
+	Links  []linkRecord `json:"links,omitempty"`
+	Jobs   []job        `json:"jobs,omitempty"`
 	// Asked and Said are the quotes shown instead.
 	Asked string `json:"asked,omitempty"`
 	Said  string `json:"said,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+type linkRecord struct {
+	link
+	About string `json:"about,omitempty"`
+	// Ask is the kind of what a question or action asks for, as of an ask.
+	Ask string `json:"ask_kind,omitempty"`
+}
+
+func linkRecords(e summaryEntry) []linkRecord {
+	var records []linkRecord
+	for _, l := range e.links {
+		a := e.linkAbouts[l.URL]
+		if l.Kind != linkBlocker {
+			a.Kind = ""
+		}
+		records = append(records, linkRecord{l, a.About, a.Kind})
+	}
+	return records
 }
 
 type summaryAgent struct {
@@ -63,11 +86,19 @@ func summaryRecords(entries []summaryEntry) []summaryRecord {
 			},
 			State: strings.ToLower(e.state()),
 			Error: e.Error,
+			Links: linkRecords(e),
+			Jobs:  e.jobs,
 		}
 		if e.ai != nil {
 			doing, needs := clip(oneLine(e.ai.Doing), summaryChars), ""
-			if e.state() == stateWaiting {
-				needs = clip(oneLine(e.ai.Needs), summaryChars)
+			if asks := e.asks(); e.state() == stateWaiting && len(asks) > 0 {
+				needs = strings.Join(asks, "; ")
+				r.Effort = e.effort()
+				for _, a := range e.ai.Asks {
+					if oneLine(a.Ask) != "" {
+						r.Asks = append(r.Asks, aiAsk{kindWord(a.Kind), clip(oneLine(a.Ask), summaryChars)})
+					}
+				}
 			}
 			r.Doing, r.Needs = &doing, &needs
 		} else {

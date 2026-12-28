@@ -95,6 +95,72 @@ def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 e
 number(.[] | said)
 ```
 
+## "full_jobs", "fjobs" - Like full_agents, with the background jobs started and ended
+
+The records of `full_agents`, and between them one for each background command, monitor, cron
+job, wakeup or background agent that Claude Code started or ended: `role` is `job` and `text` is
+empty. A `call` record holds the description Claude Code recorded for a job, or a cron job's or
+wakeup's prompt, cut short; no command is in any. `agls summary` uses it. Codex gets no such
+records.
+
+```json
+{"turn": 1, "role": "job", "text": "", "event": "start", "kind": "bg", "id": "abc123", "at": "2026-01-02T03:04:05.000Z"}
+```
+
+```jq
+def text: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
+def said:
+  if .isSidechain or .isMeta then empty
+  elif .type == "user" and .origin.kind? == "human" then {role: "user", text: (.message.content | text)}
+  elif .type == "attachment" and .attachment.type? == "queued_command" and .attachment.origin.kind? == "human"
+    then {role: "user", text: (.attachment.prompt | text)}
+  elif .type == "assistant" then {role: "agent", text: (.message.content | map(select(.type == "text")) | text)}
+  elif .type == "event_msg" and .payload.item.type? == "UserMessage" then {role: "user", text: (.payload.item.content | text)}
+  elif .type == "event_msg" and .payload.item.type? == "AgentMessage" then {role: "agent", text: (.payload.item.content | text)}
+  else empty end
+  | select(.text != "");
+def number(records): foreach records as $r (0; if $r.role == "user" then . + 1 else . end; {turn: .} + $r);
+
+# What the agent called the job, or had a cron job or wakeup run. Never the command.
+def call:
+  if .isSidechain or .type != "assistant" then empty
+  else .message.content | arrays | .[] | select(.type == "tool_use")
+    | select((.name == "Bash" and .input.run_in_background == true)
+        or (.name | IN("Monitor", "Agent", "Task", "CronCreate", "ScheduleWakeup")))
+    | {event: "call", call: .id, about: ((.input.description // "") | .[:200]),
+       prompt: (if .name == "CronCreate" or .name == "ScheduleWakeup" then (.input.prompt // "") | .[:600] else "" end)}
+  end;
+def job:
+  if .isSidechain or (.toolUseResult | type) != "object" then empty
+  else .toolUseResult as $r
+    | ([.message.content? | arrays | .[] | select(.type == "tool_result") | .tool_use_id][0]) as $call
+    | (if $r.backgroundTaskId then {event: "start", kind: "bg", id: $r.backgroundTaskId}
+       elif $r.taskId and ($r | has("timeoutMs"))
+         then {event: "start", kind: "monitor", id: $r.taskId, timeout_ms: (if $r.persistent then 0 else $r.timeoutMs end)}
+       elif $r.humanSchedule then {event: "start", kind: "cron", id: $r.id, schedule: $r.humanSchedule,
+         recurring: $r.recurring, durable: $r.durable, next_ms: $r.nextFireAt, max_age_ms: $r.maxAgeMs}
+       elif $r.isAsync == true and $r.agentId then {event: "start", kind: "agent", id: $r.agentId}
+       elif $r.scheduledFor then {event: "start", kind: "wakeup", id: "wakeup", next_ms: $r.scheduledFor}
+       elif $r.task_id and $r.task_type then {event: "end", id: $r.task_id}
+       elif ($r | keys) == ["id"] then {event: "end", id: $r.id}
+       else empty end)
+    | if .event == "start" then . + {call: $call} else . end
+  end;
+# A notice that has a status says that a task ended. Only the harness's records are read, as a
+# tool's output could hold the same words.
+def notice:
+  (if .type == "queue-operation" then .content
+   elif .type == "user" and .origin.kind? == "task-notification" then (.message.content | text)
+   elif .type == "attachment" and .attachment.commandMode? == "task-notification" then (.attachment.prompt | text)
+   else empty end)
+  | select(type == "string" and startswith("<task-notification>") and contains("<status>"))
+  | capture("<task-id>(?<id>[A-Za-z0-9_-]+)</task-id>")
+  | {event: "end", id: .id};
+def record: said, ((call, job, notice) + {role: "job", text: "", at: .timestamp});
+
+number(.[] | record)
+```
+
 ## "short_agents", "short" - The user's prompts, with the agent's replies shortened
 
 Everything the agent said in a turn is joined into one record, then cut to its

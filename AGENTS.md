@@ -9,7 +9,7 @@ does and how it's used.
 - One Go package at the repository root (`main`), with each file's tests beside it in `*_test.go`.
   `main.go` is the entry point and `agents` listing, `procs.go` finds the processes, `claude.go` and
   `codex.go` read each agent's session state, `sessions.go`, `traces.go` and `live.go` are the
-  `sessions`, `trace` and `live` commands, `summary.go` is `agls summary`, `init.go` is `agls init`, `hosts.go`, `remote.go` and `remotetrace.go` reach
+  `sessions`, `trace` and `live` commands, `summary.go` is `agls summary` (`summaryprint.go` prints it, `links.go` finds its links and `jobs.go` its pending jobs), `init.go` is `agls init`, `hosts.go`, `remote.go` and `remotetrace.go` reach
   other machines over SSH, `filter.go` runs the jq filters, `update.go` is `agls update` and `agls version`, and
   `releases.go` reads the builds of each update channel from GitHub.
 - `help.go` holds the text of `agls help`. Change it when a command or flag changes. All help is wrapped

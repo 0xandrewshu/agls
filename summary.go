@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -22,18 +23,24 @@ import (
 
 const (
 	summarySyntax = "agls summary [-a,--all-hosts | -H,--host HOST] [-j,--json]" +
-		syntaxBreak + "[-f,--filter-jq EXPR] [-t,--timeout 20s]"
+		syntaxBreak + "[-f,--filter-jq EXPR] [-t,--timeout 20s] [-v,--verbose]" +
+		syntaxBreak + "[-s,--short-urls]"
 	summaryHelp = "Usage: " + summarySyntax + `
 
-Print a few lines on what each running agent on this machine is doing and what it needs from
-you, with those waiting for you first. Colors are only for a terminal, and off if $NO_COLOR is
-set.
+List what each running agent on this machine needs from you, one line each, with the links to
+answer it. Colors are only for a terminal, and off if $NO_COLOR is set.
+
+QUICK asks take a few minutes and LONG ones a sitting. In each, agents on machines where
+nothing is working come first. An agent that needs nothing but has a background job of Claude
+Code pending, such as a command or a cron job, is under WAITING ON A JOB. Links are the gad
+question, action and plan URLs of the agent's last reply, and the latest pull request URL.
 
 A model writes them if "enable_ai = true" is under [summary] in the config file. That sends an
-excerpt of each agent's conversation, which can hold secrets, to Anthropic through the "claude"
-command and its login. It's off by default: the lines are then the user's last prompt and the
-end of the agent's last reply, and nothing is sent. Summaries are saved, and used again until
-the conversation changes; those not used for a day are deleted.
+excerpt of each agent's conversation, the prompts of its cron jobs and wakeups, and its blocker
+and plan URLs, which can hold secrets, to Anthropic through the "claude"
+command and its login. It's off by default: nothing is sent, and there are no groups, only the
+user's last prompt and the end of the agent's last reply. Summaries are saved, and used again
+until the conversation changes; those not used for a day are deleted.
 
 With "always_all_hosts = true" in the config file, -a is the default; -a=false asks only this
 machine.
@@ -45,7 +52,15 @@ machine.
   -f, --filter-jq     include only the agents for which this jq expression is true, such as
                       '.status == "busy"' (field names as in "agls agents --json")
   -t, --timeout       with -a or -H, longest to wait for each machine's list of agents
-                      (default 20s)`
+                      (default 20s)
+  -v, --verbose       also print each agent's branch, what it's doing and all its asks, and
+                      list those that need nothing in full
+  -s, --short-urls    on a terminal, print each link as a short label that opens it, such as
+                      "my-plan B2" or "repo#17", and with enable_ai say what each question,
+                      action and plan link is for. Needs a terminal with OSC 8
+                      hyperlinks; others show only the label. Elsewhere, URLs stay in full.
+                      "summary_short_url = true" in the config file makes this the default;
+                      -s=false prints full URLs once`
 
 	// summaryModel is an alias, so that it stays the newest of the cheapest models.
 	summaryModel   = "haiku"
@@ -82,14 +97,33 @@ each summary only from that agent's own conversation, and never carry over detai
 
 For every agent, return its "n" and:
 - "doing": what it is working on and how far it got, in plain words, at most 80 characters.
-- "needs": the decision, answer or action it is waiting for the user to give, at most 80 characters. Empty if its last
-  reply asks for nothing.
+- "asks": each separate thing it is waiting for the user to do, the one that most holds up its work first. Empty if
+  its last reply asks for nothing, is only listening or waiting for new work, or merely offers something optional.
+  Each has a "kind" and an "ask", which says what, without repeating the kind, in at most 60 characters.
+  A "kind" is one word for what the user has to do: "decision" between options, "approve" an action, "label" or rate
+  many items, "review" something and give feedback, "answer" a question of fact, "login" or finish a sign-in,
+  "secret" to create or rotate, or a password to type, "manual" work by hand outside the agent, "run" a command and
+  report back, "spend" beyond a budget. Only if none of these fits, use another single word of at most 10 letters.
+- "effort": "quick" if the user can do the first ask in about 5 minutes, such as a yes or no, a choice or a command;
+  "long" if it takes longer, such as labelling many items or reading a long report.
+- "jobs": for each of the agent's "jobs", which are prompts that it has scheduled to run later, its "j" and "about":
+  what running it does, in at most 60 characters. Empty if the agent has none.
+- "links": for each of the agent's "links", its "l" and "about", in at most 60 characters: for a "blocker", what it
+  asks of the user, with its "kind" as for an ask, and for a "plan", what that plan is for, with an empty "kind". Leave
+  out one that the conversation says nothing about.
 
 Be specific, and state only what the conversation says. Never repeat a password, key or token.`
 
 const summarySchema = `{"type":"object","additionalProperties":false,"required":["agents"],"properties":{"agents":` +
-	`{"type":"array","items":{"type":"object","additionalProperties":false,"required":["n","doing","needs"],"properties":` +
-	`{"n":{"type":"integer"},"doing":{"type":"string"},"needs":{"type":"string"}}}}}}`
+	`{"type":"array","items":{"type":"object","additionalProperties":false,"required":["n","doing","asks","effort","jobs","links"],` +
+	`"properties":{"n":{"type":"integer"},"doing":{"type":"string"},"asks":{"type":"array","items":{"type":"object",` +
+	`"additionalProperties":false,"required":["kind","ask"],"properties":{"kind":{"type":"string"},` +
+	`"ask":{"type":"string"}}}},"effort":{"enum":["quick","long"]},` +
+	`"jobs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["j","about"],` +
+	`"properties":{"j":{"type":"integer"},"about":{"type":"string"}}}},"links":{"type":"array","items":{"type":"object",` +
+	`"additionalProperties":false,"required":["l","kind","about"],"properties":{"l":{"type":"integer"},` +
+	`"kind":{"type":"string"},` +
+	`"about":{"type":"string"}}}}}}}}}`
 
 // summaryConfig is [summary] in the config file.
 type summaryConfig struct {
@@ -107,9 +141,61 @@ type message struct {
 // aiSummary is what the model says about one agent. N is its place in the
 // request, from 1.
 type aiSummary struct {
-	N     int    `json:"n"`
-	Doing string `json:"doing"`
-	Needs string `json:"needs"`
+	N      int     `json:"n"`
+	Doing  string  `json:"doing"`
+	Asks   []aiAsk `json:"asks"`
+	Effort string  `json:"effort"`
+	// Jobs are a few words on each of the agent's job prompts.
+	Jobs []jobAbout `json:"jobs"`
+	// Links are a few words on each of its question, action and plan links.
+	Links []linkAbout `json:"links"`
+}
+
+// aiAsk is one thing that an agent waits for the user to do.
+type aiAsk struct {
+	Kind string `json:"kind"`
+	Ask  string `json:"ask"`
+}
+
+const effortLong = "long"
+
+// kindPattern is one word that fits before an ask. The model has a list to pick
+// from, and may add to it.
+var kindPattern = regexp.MustCompile(`^[a-z]{1,10}$`)
+
+// kindWord is a kind if it is such a word, or else "".
+func kindWord(kind string) string {
+	if kind = strings.ToLower(strings.TrimSpace(kind)); kindPattern.MatchString(kind) {
+		return kind
+	}
+	return ""
+}
+
+// text is the ask as printed, such as "Decision: A or B".
+func (a aiAsk) text() string {
+	kind, ask := kindWord(a.Kind), oneLine(a.Ask)
+	if kind == "" {
+		return clip(ask, summaryChars)
+	}
+	// The model often starts the ask with the kind's word all the same.
+	if first, rest, found := strings.Cut(ask, " "); found && strings.EqualFold(strings.TrimSuffix(first, ":"), kind) {
+		ask = rest
+	}
+	return strings.ToUpper(kind[:1]) + kind[1:] + ": " + clip(ask, summaryChars)
+}
+
+// asks are those with something to say, as printed.
+func (e summaryEntry) asks() []string {
+	if e.ai == nil {
+		return nil
+	}
+	var asks []string
+	for _, a := range e.ai.Asks {
+		if oneLine(a.Ask) != "" {
+			asks = append(asks, a.text())
+		}
+	}
+	return asks
 }
 
 // summaryEntry is one agent to print. AI is nil without a model's summary.
@@ -118,6 +204,11 @@ type summaryEntry struct {
 	messages []message
 	ai       *aiSummary
 	file     transcriptFile
+	links    []link
+	// linkAbouts is what the model says each link is for, by URL.
+	linkAbouts map[string]linkAbout
+	events     []jobEvent
+	jobs       []job // still pending
 }
 
 // summary is `agls summary`. Without a model, or if it fails, it quotes each
@@ -131,6 +222,8 @@ func summary(args []string, stdout, stderr io.Writer) error {
 	expr := filterFlag(flags)
 	timeout := timeoutFlag(flags)
 	asJSON := boolFlag(flags, "json", "j", jsonHelp)
+	verbose := boolFlag(flags, "verbose", "v", "also print what each agent is doing")
+	short := boolFlag(flags, "short-urls", "s", "print links as short labels that open them")
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
@@ -157,6 +250,8 @@ func summary(args []string, stdout, stderr io.Writer) error {
 	if answered == 0 {
 		return errors.New("no machine answered")
 	}
+	// Before the filter, which may leave out a machine's working agents.
+	idle := idleHosts(statuses, sessions)
 	if sessions, err = applyFilter(matching, sessions); err != nil {
 		return err
 	}
@@ -185,9 +280,14 @@ func summary(args []string, stdout, stderr io.Writer) error {
 
 	status.next("Reading conversations", len(sessions))
 	files := transcriptFiles(sessions, targets, ssh)
-	entries := summaryEntries(readTraces(sessions, format, transcriptReader(targets, defaultBase, transcriptTimeout), status.step))
+	entries := summaryEntries(readTraces(sessions, format, jobsReader(
+		transcriptReader(targets, jobsBase, transcriptTimeout),
+		transcriptReader(targets, defaultBase, transcriptTimeout)), status.step))
 	for i, e := range entries {
 		entries[i].file = files(e.LiveTrace)
+		entries[i].links = conversationLinks(e.messages)
+		// The entries are in the order of the sessions.
+		entries[i].jobs = pendingJobs(e.events, sessions[i].StartedAtMS, len(sessions[i].Children), time.Now())
 	}
 	if useAI {
 		cache.fill(entries)
@@ -209,8 +309,11 @@ func summary(args []string, stdout, stderr io.Writer) error {
 			notice = "agls: warning: " + which + dash(err.Error())
 		}
 		cache.add(entries, time.Now())
+		describeJobs(entries)
+		describeLinks(entries)
 	}
 	saveCache()
+	idle = withoutJobs(idle, entries)
 	sortSummary(entries)
 	if *asJSON {
 		out := summaryOutput{GeneratedAtMS: time.Now().UnixMilli(), Hosts: statuses, Sessions: summaryRecords(entries)}
@@ -224,7 +327,12 @@ func summary(args []string, stdout, stderr io.Writer) error {
 		}
 	} else {
 		status.stop()
-		if err := printSummary(stdout, entries, time.Now(), isTerminal(stdout) && os.Getenv("NO_COLOR") == ""); err != nil {
+		view := summaryView{
+			now: time.Now(), idle: idle, verbose: *verbose,
+			colors: isTerminal(stdout) && os.Getenv("NO_COLOR") == "",
+			short:  shortURLs(flags, *short) && isTerminal(stdout) && os.Getenv("TERM") != "dumb",
+		}
+		if err := printSummary(stdout, entries, view); err != nil {
 			return err
 		}
 	}
@@ -237,11 +345,25 @@ func summary(args []string, stdout, stderr io.Writer) error {
 // conversationFormat is the default base filter, for a transcript to which another
 // machine may have applied it already.
 func conversationFormat() (*gojq.Code, error) {
-	script, err := chainScript(parseRecipes(traceRecipes), defaultBase)
+	script, err := chainScript(parseRecipes(traceRecipes), jobsBase)
 	if err != nil {
 		return nil, err
 	}
 	return compileJQ(`if .[0] | type == "object" and has("turn") and has("role") and has("text") then .[] else (` + script + `) end`)
+}
+
+// shortURLs is --short-urls if the flags say, and else summary_short_url in the
+// config. A config that can't be read leaves links in full; summaryAI says why.
+func shortURLs(flags *flag.FlagSet, short bool) bool {
+	if flagGiven(flags, "short-urls", "s") {
+		return short
+	}
+	dir, err := configDir()
+	if err != nil {
+		return false
+	}
+	c, err := loadConfig(dir)
+	return err == nil && c.SummaryShortURL
 }
 
 // summaryAI reads from the config whether a model may be used, and if not, what
@@ -264,7 +386,8 @@ func summaryAI() (enabled bool, notice string) {
   [summary]
   enable_ai = true
 
-It sends an excerpt of each agent's conversation to Anthropic, through your claude login.`
+It sends an excerpt of each agent's conversation, the prompts it has scheduled and its blocker
+and plan URLs to Anthropic, through your claude login.`
 }
 
 func summaryEntries(traces []LiveTrace) []summaryEntry {
@@ -273,8 +396,15 @@ func summaryEntries(traces []LiveTrace) []summaryEntry {
 		entries[i].LiveTrace = t
 		for _, record := range t.Trace {
 			var m message
-			if json.Unmarshal(record, &m) == nil {
+			if json.Unmarshal(record, &m) != nil {
+				continue
+			}
+			var event jobEvent
+			switch {
+			case m.Role != roleJob:
 				entries[i].messages = append(entries[i].messages, m)
+			case json.Unmarshal(record, &event) == nil:
+				entries[i].events = append(entries[i].events, event)
 			}
 		}
 	}
@@ -317,16 +447,18 @@ func excerpt(messages []message) []message {
 
 // agentInput is what the model gets about one agent.
 type agentInput struct {
-	N            int       `json:"n"`
-	Machine      string    `json:"machine"`
-	Status       string    `json:"status,omitempty"`
-	Project      string    `json:"project,omitempty"`
-	Branch       string    `json:"branch,omitempty"`
-	Conversation []message `json:"conversation"`
+	N            int          `json:"n"`
+	Machine      string       `json:"machine"`
+	Status       string       `json:"status,omitempty"`
+	Project      string       `json:"project,omitempty"`
+	Branch       string       `json:"branch,omitempty"`
+	Conversation []message    `json:"conversation"`
+	Jobs         []jobPrompt  `json:"jobs,omitempty"`
+	Links        []linkPrompt `json:"links,omitempty"`
 }
 
 func newAgentInput(n int, e summaryEntry) agentInput {
-	return agentInput{n, e.Host, e.Status, e.ProjectName, e.GitBranch, excerpt(e.messages)}
+	return agentInput{n, e.Host, e.Status, e.ProjectName, e.GitBranch, excerpt(e.messages), jobPrompts(e.jobs), linkPrompts(e.links)}
 }
 
 // unsummarized reports whether there is something for the model to summarize.
@@ -547,7 +679,7 @@ func (e summaryEntry) state() string {
 	switch {
 	case e.Status == "busy":
 		return stateWorking
-	case e.ai != nil && oneLine(e.ai.Needs) != "", e.Status == "waiting":
+	case len(e.asks()) > 0, e.Status == "waiting":
 		return stateWaiting
 	case e.Status == "":
 		return "UNKNOWN"
@@ -567,15 +699,8 @@ func (e summaryEntry) quotes() (asked, said string) {
 	return asked, said
 }
 
-// lines are the labels and texts below an agent's heading.
-func (e summaryEntry) lines() [][2]string {
-	if e.ai != nil {
-		lines := [][2]string{{"Doing", clip(oneLine(e.ai.Doing), summaryChars)}}
-		if needs := oneLine(e.ai.Needs); needs != "" && e.state() == stateWaiting {
-			lines = append(lines, [2]string{"Needs", clip(needs, summaryChars)})
-		}
-		return lines
-	}
+// quoteLines are shown for an agent without a model's summary.
+func (e summaryEntry) quoteLines() [][2]string {
 	asked, said := e.quotes()
 	var lines [][2]string
 	if asked != "" {
@@ -602,53 +727,6 @@ func sortSummary(entries []summaryEntry) {
 		return 1
 	}
 	slices.SortStableFunc(entries, func(a, b summaryEntry) int { return rank(a) - rank(b) })
-}
-
-// printSummary prints a count, then the agents.
-func printSummary(w io.Writer, entries []summaryEntry, now time.Time, colors bool) error {
-	color := func(code, text string) string {
-		if !colors || code == "" {
-			return text
-		}
-		return "\x1b[" + code + "m" + text + "\x1b[0m"
-	}
-
-	var states []string
-	counts := map[string]int{}
-	for _, e := range entries {
-		if counts[e.state()] == 0 {
-			states = append(states, e.state())
-		}
-		counts[e.state()]++
-	}
-	for i, s := range states {
-		states[i] = fmt.Sprintf("%d %s", counts[s], dash(strings.ToLower(s)))
-	}
-	var out strings.Builder
-	_, _ = fmt.Fprintf(&out, "%s: %s\n", count(len(entries), "agent"), strings.Join(states, ", "))
-	home := userHome()
-	for _, e := range entries {
-		about := []string{
-			color(folderColor, dash(cmp.Or(e.ProjectName, tablePath(e.CWD, home)))),
-			color(machineColor, dash(e.Host)),
-		}
-		if e.GitBranch != "" {
-			about = append(about, dash(e.GitBranch))
-		}
-		about = append(about, dash(e.AgentCLI))
-		if e.file.modifiedAtMS != 0 {
-			// Another machine's clock can be ahead.
-			ago := max(now.Sub(time.UnixMilli(e.file.modifiedAtMS)), 0)
-			about = append(about, color(activeColor(ago), "last active "+uptime(int64(ago.Seconds()))+" ago"))
-		}
-		heading := color(stateColors[e.state()], fmt.Sprintf("%-8s", dash(e.state())))
-		_, _ = fmt.Fprintf(&out, "\n%s %s\n", heading, strings.Join(about, " · "))
-		for _, l := range e.lines() {
-			_, _ = fmt.Fprintf(&out, "  %-6s %s\n", l[0], l[1])
-		}
-	}
-	_, err := io.WriteString(w, out.String())
-	return err
 }
 
 func count(n int, noun string) string {

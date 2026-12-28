@@ -21,11 +21,17 @@ type summaryCache struct {
 	entries map[string]cachedSummary // by cacheKey
 }
 
+// An agls with other fields drops the ones it doesn't know when it saves the file.
+// So the hash gets a new name whenever the fields change, and neither version
+// takes an entry that the other rewrote.
 type cachedSummary struct {
-	Input    string `json:"input"` // what the model was sent, hashed
-	Doing    string `json:"doing"`
-	Needs    string `json:"needs"`
-	UsedAtMS int64  `json:"used_at_ms"`
+	Input    string      `json:"input_v5"` // what the model was sent, hashed
+	Doing    string      `json:"doing"`
+	Asks     []aiAsk     `json:"asks"`
+	Effort   string      `json:"effort"`
+	Jobs     []jobAbout  `json:"jobs,omitempty"`
+	Links    []linkAbout `json:"links,omitempty"`
+	UsedAtMS int64       `json:"used_at_ms"`
 }
 
 func summaryCachePath() (string, error) {
@@ -73,7 +79,7 @@ func (c *summaryCache) fill(entries []summaryEntry) {
 	for i, e := range entries {
 		s, ok := c.entries[cacheKey(e)]
 		if ok && len(e.messages) > 0 && s.Input != "" && s.Input == inputHash(e) {
-			entries[i].ai = &aiSummary{N: i + 1, Doing: s.Doing, Needs: s.Needs}
+			entries[i].ai = &aiSummary{N: i + 1, Doing: s.Doing, Asks: s.Asks, Effort: s.Effort, Jobs: s.Jobs, Links: s.Links}
 		}
 	}
 }
@@ -82,7 +88,7 @@ func (c *summaryCache) fill(entries []summaryEntry) {
 func (c *summaryCache) add(entries []summaryEntry, now time.Time) {
 	for _, e := range entries {
 		if e.ai != nil && e.SessionID != "" {
-			c.entries[cacheKey(e)] = cachedSummary{inputHash(e), e.ai.Doing, e.ai.Needs, now.UnixMilli()}
+			c.entries[cacheKey(e)] = cachedSummary{inputHash(e), e.ai.Doing, e.ai.Asks, e.ai.Effort, e.ai.Jobs, e.ai.Links, now.UnixMilli()}
 		}
 	}
 }

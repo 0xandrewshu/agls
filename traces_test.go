@@ -127,6 +127,11 @@ func TestTraceRecipes(t *testing.T) {
 			`{"role":"agent","text":"` + long[:150] + `","turn":1}` + "\n" +
 			`{"role":"agent","text":"` + long[150:] + `","turn":1}` + "\n" +
 			`{"role":"user","text":"more","turn":2}` + "\n",
+		// The same without any job; TestJobsFromTranscript has those.
+		"full_jobs": `{"role":"user","text":"hi","turn":1}` + "\n" +
+			`{"role":"agent","text":"` + long[:150] + `","turn":1}` + "\n" +
+			`{"role":"agent","text":"` + long[150:] + `","turn":1}` + "\n" +
+			`{"role":"user","text":"more","turn":2}` + "\n",
 		// The two replies are joined with a newline before being cut.
 		"short_agents": `{"role":"user","text":"hi","turn":1}` + "\n" +
 			`{"role":"agent","text":"` + joined[:100] + `\n  [...]\n  ` + strings.ReplaceAll(joined[len(joined)-100:], "\n", `\n`) + `","turn":1}` + "\n" +

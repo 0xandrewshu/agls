@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -67,7 +69,7 @@ func TestPrintSummaryQuotes(t *testing.T) {
 	entries := testEntries()
 	sortSummary(entries)
 	var out bytes.Buffer
-	if err := printSummary(&out, entries, testNow, false); err != nil {
+	if err := printSummary(&out, entries, summaryView{now: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	const want = `3 agents: 2 idle, 1 working
@@ -94,10 +96,10 @@ func TestPrintSummaryAI(t *testing.T) {
 			t.Errorf("request: %s", s)
 		}
 		return []aiSummary{
-			{1, "Fixing the cart", "nothing, it's busy"},
-			{2, "Adding a\ntest", "Pick a \x1b]0;name"},
-			{3, "Invented", ""}, // wasn't in the request
-			{9, "Unknown agent", ""},
+			{N: 1, Doing: "Fixing the cart", Asks: []aiAsk{{"do", "nothing, it's busy"}}},
+			{N: 2, Doing: "Adding a\ntest", Asks: []aiAsk{{"choose", "a \x1b]0;name"}, {"run", "the tests"}}},
+			{N: 3, Doing: "Invented"}, // wasn't in the request
+			{N: 9, Doing: "Unknown agent"},
 		}, nil
 	})
 	if err != nil {
@@ -105,20 +107,22 @@ func TestPrintSummaryAI(t *testing.T) {
 	}
 	sortSummary(entries)
 	var out bytes.Buffer
-	if err := printSummary(&out, entries, testNow, false); err != nil {
+	if err := printSummary(&out, entries, summaryView{now: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	const want = `3 agents: 1 waiting, 1 idle, 1 working
 
-WAITING  api · local · main · claude · last active 2m ago
-  Doing  Adding a test
-  Needs  Pick a ?]0;name
+QUICK (1, a few minutes each)
+  PROJECT  MACHINE  LAST ACTIVE  NEEDS
+  api      local    2m           Choose: a ?]0;name (+1 more)
 
-IDLE     new · local · main · claude · last active 2m ago
-  Note   no messages yet
+NOT SUMMARIZED (1, no summary from the model)
+  PROJECT  MACHINE  LAST ACTIVE  LAST MESSAGE
+  new      local    2m           no messages yet
 
-WORKING  shop · local · main · claude · last active 2m ago
-  Doing  Fixing the cart
+WORKING (1)
+  PROJECT  MACHINE  LAST ACTIVE  DOING
+  shop     local    2m           Fixing the cart
 `
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", &out, want)
@@ -149,9 +153,9 @@ func TestAddSummariesInBatches(t *testing.T) {
 			if batch[0].N == 1 && n > agentsPerRequest {
 				return nil, errors.New("overloaded")
 			}
-			out := []aiSummary{{1, "another batch's", ""}}
+			out := []aiSummary{{N: 1, Doing: "another batch's"}}
 			for _, a := range batch {
-				out = append(out, aiSummary{a.N, fmt.Sprint("agent ", a.N), ""})
+				out = append(out, aiSummary{N: a.N, Doing: fmt.Sprint("agent ", a.N)})
 			}
 			return out, nil
 		})
@@ -191,10 +195,10 @@ func TestAskClaude(t *testing.T) {
 	steps := 0
 	dir := fakeClaude(t, `{"type":"stream_event","event":{"delta":{"partial_json":"{\"agents\":[{\"n"}}}
 {"type":"stream_event","event":{"delta":{"partial_json":"\":1,"}}}
-{"type":"result","is_error":false,"result":"","structured_output":{"agents":[{"n":1,"doing":"a","needs":"b"}]}}
+{"type":"result","is_error":false,"result":"","structured_output":{"agents":[{"n":1,"doing":"a","asks":[{"kind":"run","ask":"b"}],"effort":"long"}]}}
 `, "0")
 	got, err := askClaude([]byte("private words"), func() { steps++ })
-	if err != nil || len(got) != 1 || got[0] != (aiSummary{1, "a", "b"}) {
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], aiSummary{1, "a", []aiAsk{{"run", "b"}}, effortLong, nil, nil}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	if steps != 1 {
@@ -250,7 +254,7 @@ func TestSummaryAI(t *testing.T) {
 
 func TestSummaryColors(t *testing.T) {
 	var out bytes.Buffer
-	if err := printSummary(&out, testEntries(), testNow, true); err != nil {
+	if err := printSummary(&out, testEntries(), summaryView{now: testNow, colors: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
@@ -302,7 +306,7 @@ func TestLastActive(t *testing.T) {
 		e := testEntries()[:1]
 		e[0].file.modifiedAtMS = testNow.Add(-c.ago).UnixMilli()
 		var out bytes.Buffer
-		if err := printSummary(&out, e, testNow, true); err != nil {
+		if err := printSummary(&out, e, summaryView{now: testNow, colors: true}); err != nil {
 			t.Fatal(err)
 		}
 		if want := "\x1b[" + c.code + "mlast active " + c.text + " ago\x1b[0m"; !strings.Contains(out.String(), want) {
@@ -312,7 +316,7 @@ func TestLastActive(t *testing.T) {
 	e := testEntries()[:1]
 	e[0].file = transcriptFile{}
 	var out bytes.Buffer
-	if err := printSummary(&out, e, testNow, true); err != nil || strings.Contains(out.String(), "last active") {
+	if err := printSummary(&out, e, summaryView{now: testNow, colors: true}); err != nil || strings.Contains(out.String(), "last active") {
 		t.Errorf("unknown: %q, %v", &out, err)
 	}
 }
@@ -332,5 +336,108 @@ func TestSummarizerIsNoAgent(t *testing.T) {
 func TestSummaryTakesNoArguments(t *testing.T) {
 	if err := summary([]string{"abc-1"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "unexpected argument") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPrintSummaryGroups(t *testing.T) {
+	entry := func(project, host, status string, ago time.Duration, ai aiSummary) summaryEntry {
+		return summaryEntry{
+			LiveTrace: LiveTrace{Host: host, AgentCLI: "codex", ProjectName: project, Status: status},
+			ai:        &ai, file: transcriptFile{1, testNow.Add(-ago).UnixMilli()},
+		}
+	}
+	ask := func(effort, text string) aiSummary {
+		return aiSummary{Doing: "d", Asks: []aiAsk{{"label", text}, {"run", "more"}}, Effort: effort}
+	}
+	entries := []summaryEntry{
+		entry("a", "one", "idle", time.Minute, ask("quick", "new")),
+		entry("b", "one", "idle", time.Hour, ask("quick", "old")),
+		entry("c", "two", "idle", time.Second, ask("quick", "on an idle machine")),
+		entry("d", "two", "idle", time.Minute, ask(effortLong, "pairs")),
+		entry("e", "one", "waiting", time.Minute, aiSummary{Doing: "d"}),
+		entry("f", "one", "idle", time.Minute, aiSummary{Doing: "finished"}),
+	}
+	entries[3].links = []link{{linkBlocker, "u1"}, {linkBlocker, "u2"}, {linkPR, "u3"}}
+	idle := idleHosts([]hostStatus{{Name: "one", OK: true}, {Name: "two", OK: true}, {Name: "down"}},
+		[]Session{{Host: "one", Status: "busy"}, {Host: "two", Status: "idle"}})
+	var out bytes.Buffer
+	if err := printSummary(&out, entries, summaryView{now: testNow, idle: idle}); err != nil {
+		t.Fatal(err)
+	}
+	const want = `6 agents: 5 waiting, 1 idle · nothing working on: two
+
+QUICK (4, a few minutes each)
+  PROJECT  MACHINE  LAST ACTIVE  NEEDS
+  c        two      1s           Label: on an idle machine (+1 more)
+
+  b        one      1h00m        Label: old (+1 more)
+
+  a        one      1m           Label: new (+1 more)
+
+  e        one      1m           Answer: a prompt in its terminal
+
+LONG (1, needs a sitting)
+  PROJECT  MACHINE  LAST ACTIVE  NEEDS
+  d        two      1m           Label: pairs (+1 more)
+      blocker  u1
+      blocker  u2
+      PR       u3
+
+NOTHING NEEDED (1): f (one)
+`
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", &out, want)
+	}
+	out.Reset()
+	if err := printSummary(&out, entries, summaryView{now: testNow, verbose: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"      doing    d\n      also     Run: more\n", "1m           finished\n      on       codex\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, &out)
+		}
+	}
+}
+
+func TestAskText(t *testing.T) {
+	for ask, want := range map[aiAsk]string{
+		{"run", "Run the tests"}:           "Run: the tests",
+		{"label", "label: pairs"}:          "Label: pairs",
+		{"run", "running jobs"}:            "Run: running jobs",
+		{"Rotate", "the key"}:              "Rotate: the key",
+		{"far too long a word", "the key"}: "the key",
+		{"do", "do"}:                       "Do: do",
+		{"", "a thing"}:                    "a thing",
+	} {
+		if got := ask.text(); got != want {
+			t.Errorf("%v: got %q, want %q", ask, got, want)
+		}
+	}
+}
+
+// summary_short_url is only the default: a flag wins, either way.
+func TestShortURLs(t *testing.T) {
+	for _, c := range []struct {
+		config string
+		args   []string
+		want   bool
+	}{
+		{"", nil, false},
+		{"summary_short_url = true", nil, true},
+		{"summary_short_url = true", []string{"-s=false"}, false},
+		{"summary_short_url = false", []string{"--short-urls"}, true},
+		{"summary_short_url = true\nx = ", nil, false},
+	} {
+		dir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", dir)
+		writeFile(t, filepath.Join(dir, "agls", "config.toml"), c.config)
+		flags := flag.NewFlagSet("", flag.ContinueOnError)
+		short := boolFlag(flags, "short-urls", "s", "")
+		if err := flags.Parse(c.args); err != nil {
+			t.Fatal(err)
+		}
+		if got := shortURLs(flags, *short); got != c.want {
+			t.Errorf("%q %q: %v", c.config, c.args, got)
+		}
 	}
 }

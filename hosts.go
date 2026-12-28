@@ -19,6 +19,8 @@ import (
 type config struct {
 	// AlwaysAllHosts is as if --all-hosts were given to each command that has it; default false.
 	AlwaysAllHosts bool `toml:"always_all_hosts"`
+	// SummaryShortURL is as if --short-urls were given to summary; default false.
+	SummaryShortURL bool `toml:"summary_short_url"`
 
 	Hosts     []hostEntry   `toml:"hosts"`
 	Discovery discovery     `toml:"discovery"`

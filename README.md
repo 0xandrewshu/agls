@@ -64,7 +64,7 @@ $ agls agents -a
 | Get its raw transcript | `agls trace -r SESSION-ID` |
 | See what every running agent is doing (last 10 turns), as JSON | `agls live` |
 | See more turns, or only the user's prompts | `agls live -k last_20`, `agls live -k user,last_20` |
-| See what each agent is doing and needs from you, in a few lines | `agls summary` |
+| See what each agent needs from you, one line each, with links | `agls summary` |
 | List the ready-made filters for `-k` | `agls jq` |
 | Create a config file | `agls init` |
 | Update agls | `agls update` |
@@ -75,7 +75,7 @@ $ agls agents -a
 
 - Ask an agent for a summary: "Run `agls live -k full_agents,last_5` to summarize what
   we've been working on." Each entry also includes metadata (eg trace filepath) for additional processing.
-- `agls summary` quotes each conversation. To have a model summarize them, set `enable_ai = true` under
+- `agls summary` quotes each conversation. To have a model sort them into quick and long asks, set `enable_ai = true` under
   `[summary]` in the config file; that [sends excerpts to Anthropic](docs/reference.md#summaries).
 - `-a` and `-H` also work with `sessions`, `trace`, `live` and `summary`, and `-j` prints JSON from
   `agents`, `sessions` and `summary`.
