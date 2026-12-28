@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -222,7 +223,7 @@ func listSessions(args []string, stdout, stderr io.Writer) error {
 	if err := chooseHosts(flags, allHosts, stderr); err != nil {
 		return err
 	}
-	statuses, sessions, answered, _ := gather(*allHosts, *host, newSSHRunner(*timeout), stderr, source[SavedSession]{
+	statuses, sessions, answered, _ := gather(*allHosts, *host, newSSHRunner(context.Background(), *timeout), stderr, source[SavedSession]{
 		command: sessionsCommand,
 		local: func() ([]SavedSession, []string, error) {
 			home, err := os.UserHomeDir()

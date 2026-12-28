@@ -113,26 +113,31 @@ func describeJobs(entries []summaryEntry) {
 	}
 }
 
+// summary is what a job is and when, such as "background command, 2h ago".
+func (j job) summary(now time.Time) string {
+	name := j.Kind
+	for _, k := range jobNames {
+		if k.kind == j.Kind {
+			name = k.name
+		}
+	}
+	when := ""
+	switch {
+	case j.Schedule != "":
+		when = ", " + clip(strings.ToLower(j.Schedule), jobChars)
+	case j.NextMS > 0:
+		when = ", in " + uptime(int64(max(time.UnixMilli(j.NextMS).Sub(now), 0).Seconds()))
+	case j.SinceMS > 0:
+		when = ", " + uptime(int64(max(now.Sub(time.UnixMilli(j.SinceMS)), 0).Seconds())) + " ago"
+	}
+	return name + when
+}
+
 // writeJobs prints a line for each job: what it is, when, and what it does, which
 // starts at the column aboutAt if what comes before leaves room.
 func writeJobs(out *strings.Builder, jobs []job, now time.Time, indent string, aboutAt int) {
 	for _, j := range jobs {
-		name := j.Kind
-		for _, k := range jobNames {
-			if k.kind == j.Kind {
-				name = k.name
-			}
-		}
-		when := ""
-		switch {
-		case j.Schedule != "":
-			when = ", " + clip(strings.ToLower(j.Schedule), jobChars)
-		case j.NextMS > 0:
-			when = ", in " + uptime(int64(max(time.UnixMilli(j.NextMS).Sub(now), 0).Seconds()))
-		case j.SinceMS > 0:
-			when = ", " + uptime(int64(max(now.Sub(time.UnixMilli(j.SinceMS)), 0).Seconds())) + " ago"
-		}
-		line := name + when
+		line := j.summary(now)
 		if j.About != "" {
 			// 9 is the width of the "job" label and the space after it.
 			gap := max(aboutAt-len(indent)-9-utf8.RuneCountInString(line), 2)

@@ -27,7 +27,7 @@ func TestSummaryCache(t *testing.T) {
 		err := addSummaries(entries, func(request []byte) ([]aiSummary, error) {
 			asked++
 			return []aiSummary{{N: 1, Doing: "shop"}, {N: 2, Doing: "api", Asks: []aiAsk{{"answer", "it"}}}}, nil
-		})
+		}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +47,7 @@ func TestSummaryCache(t *testing.T) {
 		t.Errorf("file: %v, %v", info, err)
 	}
 	changed := agents()
-	changed[1].messages = append(changed[1].messages, message{2, "agent", "Added."})
+	changed[1].messages = append(changed[1].messages, message{2, "agent", "Added.", ""})
 	if run(changed, now) != 1 {
 		t.Error("a changed conversation should be summarized again")
 	}

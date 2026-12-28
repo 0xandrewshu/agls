@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -204,7 +205,7 @@ func printTrace(name string, args []string, stdout, stderr io.Writer) error {
 			if !isPlainID(id) {
 				return err
 			}
-			if *host, err = findHost(id, newSSHRunner(defaultTimeout), stderr); err != nil {
+			if *host, err = findHost(id, newSSHRunner(context.Background(), defaultTimeout), stderr); err != nil {
 				return err
 			}
 		}

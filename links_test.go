@@ -11,15 +11,15 @@ func TestConversationLinks(t *testing.T) {
 	const host = "http://gad.example:8989"
 	const plan = host + "/plans/2026-01-02-demo"
 	got := conversationLinks([]message{
-		{1, "agent", "Opened https://github.com/o/r/pull/1"},
-		{2, "agent", "Opened https://github.com/o/r/pull/2/files. Old: " + plan + "#blockers-B1"},
-		{3, "user", "and " + plan + "#blockers-B9"},
-		{3, "agent", "- [B2](" + plan + "#blockers-B2)\n- " + plan + "#blockers-abc-12, task " + plan + "#task_3."},
-		{3, "agent", "Plan: `" + plan + "`, " + plan + "#blockers-B2 and " + host + "/plans/2026-01-03-other?token=x"},
-		{3, "agent", plan + "?view=review#blockers-B4"},
+		{1, "agent", "Opened https://github.com/o/r/pull/1", ""},
+		{2, "agent", "Opened https://github.com/o/r/pull/2/files. Old: " + plan + "#blockers-B1", ""},
+		{3, "user", "and " + plan + "#blockers-B9", ""},
+		{3, "agent", "- [B2](" + plan + "#blockers-B2)\n- " + plan + "#blockers-abc-12, task " + plan + "#task_3.", ""},
+		{3, "agent", "Plan: `" + plan + "`, " + plan + "#blockers-B2 and " + host + "/plans/2026-01-03-other?token=x", ""},
+		{3, "agent", plan + "?view=review#blockers-B4", ""},
 		{3, "agent", "Not these: https://me:pw@github.com/o/r/pull/3 https://x.example/plans/pro " +
-			"https://github.com/o/r/blob/main/plans/2026-01-02-demo.md"},
-		{4, "user", "thanks"},
+			"https://github.com/o/r/blob/main/plans/2026-01-02-demo.md", ""},
+		{4, "user", "thanks", ""},
 	})
 	want := []link{
 		{linkBlocker, plan + "#blockers-B2"},

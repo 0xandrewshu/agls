@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,15 +20,15 @@ import (
 func TestExcerpt(t *testing.T) {
 	long := strings.Repeat("x", 5000)
 	got := excerpt([]message{
-		{1, "user", "goal"},
-		{1, "agent", "ok"},
-		{2, "user", "dropped"},
-		{3, "user", "three"},
-		{4, "user", long},
-		{4, "agent", long},
-		{5, "user", "five"},
-		{5, "agent", long},
-		{5, "agent", "the end"},
+		{1, "user", "goal", ""},
+		{1, "agent", "ok", ""},
+		{2, "user", "dropped", ""},
+		{3, "user", "three", ""},
+		{4, "user", long, ""},
+		{4, "agent", long, ""},
+		{5, "user", "five", ""},
+		{5, "agent", long, ""},
+		{5, "agent", "the end", ""},
 	})
 	var texts []string
 	for _, m := range got {
@@ -59,8 +60,8 @@ func testEntries() []summaryEntry {
 		}, messages: messages, file: transcriptFile{100, testNow.Add(-2 * time.Minute).UnixMilli()}}
 	}
 	return []summaryEntry{
-		entry("shop", "busy", message{1, "user", "Fix\nthe \x1b[2Jcart"}, message{1, "agent", "Looking.\n\nFound it."}),
-		entry("api", "idle", message{1, "user", "old"}, message{1, "agent", "old reply"}, message{2, "user", "Add a test"}),
+		entry("shop", "busy", message{1, "user", "Fix\nthe \x1b[2Jcart", ""}, message{1, "agent", "Looking.\n\nFound it.", ""}),
+		entry("api", "idle", message{1, "user", "old", ""}, message{1, "agent", "old reply", ""}, message{2, "user", "Add a test", ""}),
 		entry("new", "idle"),
 	}
 }
@@ -101,7 +102,7 @@ func TestPrintSummaryAI(t *testing.T) {
 			{N: 3, Doing: "Invented"}, // wasn't in the request
 			{N: 9, Doing: "Unknown agent"},
 		}, nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,10 +130,10 @@ WORKING (1)
 	}
 
 	entries = testEntries()
-	if err := addSummaries(entries, func([]byte) ([]aiSummary, error) { return nil, nil }); err == nil {
+	if err := addSummaries(entries, func([]byte) ([]aiSummary, error) { return nil, nil }, nil); err == nil {
 		t.Error("an empty reply is no error")
 	}
-	if err := addSummaries(entries[2:], func([]byte) ([]aiSummary, error) { return nil, errors.New("asked") }); err != nil {
+	if err := addSummaries(entries[2:], func([]byte) ([]aiSummary, error) { return nil, errors.New("asked") }, nil); err != nil {
 		t.Error("asked the model about agents with no messages")
 	}
 }
@@ -141,7 +142,7 @@ func TestAddSummariesInBatches(t *testing.T) {
 	for _, n := range []int{agentsPerRequest, 22, 200} {
 		entries := make([]summaryEntry, n)
 		for i := range entries {
-			entries[i].messages = []message{{1, "user", "hi"}}
+			entries[i].messages = []message{{1, "user", "hi", ""}}
 		}
 		var requests atomic.Int32
 		err := addSummaries(entries, func(request []byte) ([]aiSummary, error) {
@@ -158,7 +159,7 @@ func TestAddSummariesInBatches(t *testing.T) {
 				out = append(out, aiSummary{N: a.N, Doing: fmt.Sprint("agent ", a.N)})
 			}
 			return out, nil
-		})
+		}, nil)
 		if (err != nil) != (n > agentsPerRequest) || requests.Load() > maxRequests {
 			t.Errorf("%d agents: %d requests, %v", n, requests.Load(), err)
 		}
@@ -197,7 +198,7 @@ func TestAskClaude(t *testing.T) {
 {"type":"stream_event","event":{"delta":{"partial_json":"\":1,"}}}
 {"type":"result","is_error":false,"result":"","structured_output":{"agents":[{"n":1,"doing":"a","asks":[{"kind":"run","ask":"b"}],"effort":"long"}]}}
 `, "0")
-	got, err := askClaude([]byte("private words"), func() { steps++ })
+	got, err := askClaude(context.Background(), []byte("private words"), func() { steps++ })
 	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], aiSummary{1, "a", []aiAsk{{"run", "b"}}, effortLong, nil, nil}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -222,7 +223,7 @@ func TestAskClaude(t *testing.T) {
 		{`{"type":"result","result":"Sure!"}` + "\n", "0", "no summaries"},
 	} {
 		fakeClaude(t, c.reply, c.exit)
-		if _, err := askClaude(nil, func() {}); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := askClaude(context.Background(), nil, func() {}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: error %v, want %q", c.reply, err, c.want)
 		}
 	}
@@ -279,7 +280,7 @@ func TestConversationFormat(t *testing.T) {
 		"filtered": record,
 	} {
 		got := readTraces([]Session{{SessionID: "a", Transcript: "/t"}}, format,
-			func(Session) (io.Reader, error) { return strings.NewReader(input + "\n"), nil }, func() {})
+			func(Session) (io.Reader, error) { return strings.NewReader(input + "\n"), nil }, func(int, LiveTrace) {})
 		if len(got[0].Trace) != 1 || string(got[0].Trace[0]) != record {
 			t.Errorf("%s: got %s, %s", name, got[0].Trace, got[0].Error)
 		}

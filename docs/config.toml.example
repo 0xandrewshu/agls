@@ -52,7 +52,7 @@ rex = true
 
 [summary]
 
-# Let a model write what "agls summary" prints. It sends an excerpt of each
+# Let a model write what "agls summary" and "agls tui" show. It sends an excerpt of each
 # running agent's conversation, Codex's too, the prompts it has scheduled and its
 # blocker and plan URLs, to Anthropic through the "claude" command, and uses its login and quota. Conversations can hold secrets. When
 # false, "agls summary" sends nothing and quotes each conversation instead.

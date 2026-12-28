@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"io"
@@ -311,7 +312,7 @@ func TestFetchTraceLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	err := fetchTrace(target{Name: "box", Dest: "box"}, "abc-1", "", 50*time.Millisecond, io.Discard)
+	err := fetchTrace(context.Background(), target{Name: "box", Dest: "box"}, "abc-1", "", 50*time.Millisecond, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "took over 50ms") {
 		t.Errorf("error %v", err)
 	}

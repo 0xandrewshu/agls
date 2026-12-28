@@ -136,6 +136,7 @@ type message struct {
 	Turn int    `json:"turn"`
 	Role string `json:"role"`
 	Text string `json:"text"`
+	At   string `json:"at,omitempty"` // when it was written, if the filter says
 }
 
 // aiSummary is what the model says about one agent. N is its place in the
@@ -211,6 +212,168 @@ type summaryEntry struct {
 	jobs       []job // still pending
 }
 
+// summaryQuery is which agents to summarize: the flags that summary and tui share.
+type summaryQuery struct {
+	allHosts bool
+	host     string
+	matching *filter
+	format   *gojq.Code
+	timeout  time.Duration
+	// ctx, if set, stops claude when cancelled.
+	ctx context.Context
+	// watch, if set, is told what is known before the result: askingMsg,
+	// answeredMsg, readMsg and summarizedMsg, from several goroutines.
+	watch func(any)
+}
+
+type (
+	// askingMsg names the machines that are asked for their agents.
+	askingMsg struct{ names []string }
+	// answeredMsg is a machine's reply, with its agents before their conversations
+	// are read.
+	answeredMsg struct {
+		status hostStatus
+		agents []summaryEntry
+	}
+	// readMsg is an agent with its conversation read.
+	readMsg struct{ entry summaryEntry }
+	// summarizedMsg are agents as far as summaries go: first all of them, with
+	// those saved earlier, then those of each request to the model.
+	summarizedMsg struct{ entries []summaryEntry }
+)
+
+// snapshot copies entries for the watcher, as what is being collected still
+// changes, with the model's words on their jobs and links filled in.
+func snapshot(entries []summaryEntry) []summaryEntry {
+	out := slices.Clone(entries)
+	for i := range out {
+		out[i].jobs = slices.Clone(out[i].jobs)
+	}
+	describeJobs(out)
+	describeLinks(out)
+	return out
+}
+
+// summaryResult is the running agents, summarized.
+type summaryResult struct {
+	entries []summaryEntry // waiting first and at work last
+	hosts   []hostStatus
+	targets []target
+	idle    []string // machines where no agent is working
+	notice  string   // why there is no model's summary of some or all, or ""
+}
+
+// collectSummary finds the agents, reads their conversations and, if the config
+// allows it, has a model summarize them.
+func collectSummary(q summaryQuery, status *progress) (summaryResult, error) {
+	useAI, notice := summaryAI()
+	watch := q.watch
+	if watch == nil {
+		watch = func(any) {}
+	}
+	ctx := q.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	from := runningAgents
+	if q.watch != nil {
+		from.asking = func(names []string) { watch(askingMsg{names}) }
+		from.answered = func(h hostStatus, found []Session) {
+			// The filter's error, if any, comes up again below.
+			matching, _ := applyFilter(q.matching, slices.Clone(found))
+			var agents []summaryEntry
+			for _, s := range matching {
+				agents = append(agents, summaryEntry{LiveTrace: LiveTrace{
+					Host: h.Name, AgentCLI: s.AgentCLI, SessionID: s.SessionID, Status: s.Status, Model: s.Model,
+					PID: s.PID, CWD: s.CWD, ProjectName: s.ProjectName, GitBranch: s.GitBranch, Transcript: s.Transcript,
+				}})
+			}
+			watch(answeredMsg{h, agents})
+		}
+	}
+
+	ssh := newSSHRunner(ctx, q.timeout)
+	statuses, sessions, answered, targets := gather(q.allHosts, q.host, ssh, status, from)
+	if answered == 0 {
+		return summaryResult{}, errors.New("no machine answered")
+	}
+	// Before the filter, which may leave out a machine's working agents.
+	idle := idleHosts(statuses, sessions)
+	sessions, err := applyFilter(q.matching, sessions)
+	if err != nil {
+		return summaryResult{}, err
+	}
+	// Loaded and saved even without AI or agents, to delete old summaries.
+	cachePath, cacheErr := summaryCachePath()
+	cache := loadSummaryCache(cachePath, time.Now())
+	saveCache := func() {
+		if cacheErr == nil {
+			cacheErr = cache.save(time.Now())
+		}
+		if cacheErr != nil {
+			_, _ = fmt.Fprintln(status, "agls: warning: can't save summaries for the next run:", dash(cacheErr.Error()))
+		}
+	}
+	sortAgents(sessions)
+
+	status.next("Reading conversations", len(sessions))
+	files := transcriptFiles(sessions, targets, ssh)
+	// finish adds what a conversation says to its entry.
+	finish := func(e *summaryEntry, i int) {
+		e.file = files(e.LiveTrace)
+		e.links = conversationLinks(e.messages)
+		// The entries are in the order of the sessions.
+		e.jobs = pendingJobs(e.events, sessions[i].StartedAtMS, len(sessions[i].Children), time.Now())
+	}
+	entries := summaryEntries(readTraces(sessions, q.format, jobsReader(
+		transcriptReader(ctx, targets, jobsBase, transcriptTimeout),
+		transcriptReader(ctx, targets, defaultBase, transcriptTimeout)), func(i int, t LiveTrace) {
+		status.step()
+		if q.watch != nil {
+			e := summaryEntries([]LiveTrace{t})[0]
+			finish(&e, i)
+			watch(readMsg{e})
+		}
+	}))
+	for i := range entries {
+		finish(&entries[i], i)
+	}
+	if useAI {
+		cache.fill(entries)
+		unknown := 0
+		for _, e := range entries {
+			if e.unsummarized() {
+				unknown++
+			}
+		}
+		if unknown > 0 {
+			status.next("Summarizing with claude", unknown)
+			if q.watch != nil {
+				watch(summarizedMsg{snapshot(entries)})
+			}
+		}
+		ask := func(request []byte) ([]aiSummary, error) { return askClaude(ctx, request, status.step) }
+		var done func([]summaryEntry)
+		if q.watch != nil {
+			done = func(batch []summaryEntry) { watch(summarizedMsg{snapshot(batch)}) }
+		}
+		if err := addSummaries(entries, ask, done); err != nil {
+			which := "no AI summaries, so these are quotes: "
+			if slices.ContainsFunc(entries, func(e summaryEntry) bool { return e.ai != nil }) {
+				which = "some agents have no AI summary, so those are quotes: "
+			}
+			notice = "agls: warning: " + which + dash(err.Error())
+		}
+		cache.add(entries, time.Now())
+		describeJobs(entries)
+		describeLinks(entries)
+	}
+	saveCache()
+	idle = withoutJobs(idle, entries)
+	sortSummary(entries)
+	return summaryResult{entries, statuses, targets, idle, notice}, nil
+}
+
 // summary is `agls summary`. Without a model, or if it fails, it quotes each
 // agent's conversation instead.
 func summary(args []string, stdout, stderr io.Writer) error {
@@ -243,31 +406,14 @@ func summary(args []string, stdout, stderr io.Writer) error {
 	if err := chooseHosts(flags, allHosts, status); err != nil {
 		return err
 	}
-	useAI, notice := summaryAI()
-
-	ssh := newSSHRunner(*timeout)
-	statuses, sessions, answered, targets := gather(*allHosts, *host, ssh, status, runningAgents)
-	if answered == 0 {
-		return errors.New("no machine answered")
-	}
-	// Before the filter, which may leave out a machine's working agents.
-	idle := idleHosts(statuses, sessions)
-	if sessions, err = applyFilter(matching, sessions); err != nil {
+	got, err := collectSummary(summaryQuery{
+		allHosts: *allHosts, host: *host, matching: matching, format: format, timeout: *timeout,
+	}, status)
+	if err != nil {
 		return err
 	}
-	// Loaded and saved even without AI or agents, to delete old summaries.
-	cachePath, cacheErr := summaryCachePath()
-	cache := loadSummaryCache(cachePath, time.Now())
-	saveCache := func() {
-		if cacheErr == nil {
-			cacheErr = cache.save(time.Now())
-		}
-		if cacheErr != nil {
-			_, _ = fmt.Fprintln(status, "agls: warning: can't save summaries for the next run:", dash(cacheErr.Error()))
-		}
-	}
-	if len(sessions) == 0 && !*asJSON {
-		saveCache()
+	entries, statuses, idle, notice := got.entries, got.hosts, got.idle, got.notice
+	if len(entries) == 0 && !*asJSON {
 		text := "No running Claude or Codex agents."
 		if matching != nil {
 			text = noMatch
@@ -276,45 +422,6 @@ func summary(args []string, stdout, stderr io.Writer) error {
 		_, err := fmt.Fprintln(stdout, text)
 		return err
 	}
-	sortAgents(sessions)
-
-	status.next("Reading conversations", len(sessions))
-	files := transcriptFiles(sessions, targets, ssh)
-	entries := summaryEntries(readTraces(sessions, format, jobsReader(
-		transcriptReader(targets, jobsBase, transcriptTimeout),
-		transcriptReader(targets, defaultBase, transcriptTimeout)), status.step))
-	for i, e := range entries {
-		entries[i].file = files(e.LiveTrace)
-		entries[i].links = conversationLinks(e.messages)
-		// The entries are in the order of the sessions.
-		entries[i].jobs = pendingJobs(e.events, sessions[i].StartedAtMS, len(sessions[i].Children), time.Now())
-	}
-	if useAI {
-		cache.fill(entries)
-		unknown := 0
-		for _, e := range entries {
-			if e.unsummarized() {
-				unknown++
-			}
-		}
-		if unknown > 0 {
-			status.next("Summarizing with claude", unknown)
-		}
-		ask := func(request []byte) ([]aiSummary, error) { return askClaude(request, status.step) }
-		if err := addSummaries(entries, ask); err != nil {
-			which := "no AI summaries, so these are quotes: "
-			if slices.ContainsFunc(entries, func(e summaryEntry) bool { return e.ai != nil }) {
-				which = "some agents have no AI summary, so those are quotes: "
-			}
-			notice = "agls: warning: " + which + dash(err.Error())
-		}
-		cache.add(entries, time.Now())
-		describeJobs(entries)
-		describeLinks(entries)
-	}
-	saveCache()
-	idle = withoutJobs(idle, entries)
-	sortSummary(entries)
 	if *asJSON {
 		out := summaryOutput{GeneratedAtMS: time.Now().UnixMilli(), Hosts: statuses, Sessions: summaryRecords(entries)}
 		status.stop()
@@ -427,6 +534,7 @@ func excerpt(messages []message) []message {
 			out[n-1].Text += "\n" + m.Text
 			continue
 		}
+		m.At = "" // the model has no use for it, and saved summaries stay good
 		out = append(out, m)
 	}
 	for i, m := range out {
@@ -469,7 +577,7 @@ func (e summaryEntry) unsummarized() bool { return e.ai == nil && len(e.messages
 // agent after another, so that is most of the wait. ask gets a request and
 // returns the reply. Agents whose request fails, or that the model leaves out,
 // stay without a summary; the error is the first request's that failed.
-func addSummaries(entries []summaryEntry, ask func([]byte) ([]aiSummary, error)) error {
+func addSummaries(entries []summaryEntry, ask func([]byte) ([]aiSummary, error), done func([]summaryEntry)) error {
 	var input []agentInput
 	for i, e := range entries {
 		if e.unsummarized() {
@@ -485,6 +593,16 @@ func addSummaries(entries []summaryEntry, ask func([]byte) ([]aiSummary, error))
 		go func() {
 			defer wg.Done()
 			errs[i] = summarizeBatch(entries, batch, ask)
+			if done == nil || errs[i] != nil {
+				return
+			}
+			var summarized []summaryEntry
+			for _, a := range batch {
+				if e := entries[a.N-1]; e.ai != nil {
+					summarized = append(summarized, e)
+				}
+			}
+			done(summarized)
 		}()
 	}
 	wg.Wait()
@@ -524,8 +642,8 @@ func summarizeBatch(entries []summaryEntry, batch []agentInput, ask func([]byte)
 // askClaude runs Claude Code once, with nothing it could act with: no tools, MCP
 // servers or customizations. The conversations go through stdin, as other users
 // can see command lines. It calls step as the model starts on each agent.
-func askClaude(request []byte, step func()) ([]aiSummary, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), summaryTimeout)
+func askClaude(parent context.Context, request []byte, step func()) ([]aiSummary, error) {
+	ctx, cancel := context.WithTimeout(parent, summaryTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "claude", "-p", "--safe-mode", "--strict-mcp-config", "--tools", "", //nolint:gosec // G204: fixed arguments, no shell
 		"--no-session-persistence", "--model", summaryModel,

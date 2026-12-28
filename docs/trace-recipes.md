@@ -97,7 +97,7 @@ number(.[] | said)
 
 ## "full_jobs", "fjobs" - Like full_agents, with the background jobs started and ended
 
-The records of `full_agents`, and between them one for each background command, monitor, cron
+The records of `full_agents`, each with the time it was written as `at`, and between them one for each background command, monitor, cron
 job, wakeup or background agent that Claude Code started or ended: `role` is `job` and `text` is
 empty. A `call` record holds the description Claude Code recorded for a job, or a cron job's or
 wakeup's prompt, cut short; no command is in any. `agls summary` uses it. Codex gets no such
@@ -156,7 +156,9 @@ def notice:
   | select(type == "string" and startswith("<task-notification>") and contains("<status>"))
   | capture("<task-id>(?<id>[A-Za-z0-9_-]+)</task-id>")
   | {event: "end", id: .id};
-def record: said, ((call, job, notice) + {role: "job", text: "", at: .timestamp});
+# The messages say when they were written, which `agls tui` shows.
+def message: .timestamp as $at | said | . + (if $at then {at: $at} else {} end);
+def record: message, ((call, job, notice) + {role: "job", text: "", at: .timestamp});
 
 number(.[] | record)
 ```

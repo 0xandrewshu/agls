@@ -29,6 +29,9 @@ type progress struct {
 	frame       int
 	started     time.Time
 	quit        chan struct{}
+	// report, if set before the first stage, is told of each stage and step, for a
+	// caller that draws its own.
+	report func(stage string, done, total int)
 }
 
 // startProgress shows the line at once and keeps it moving until stop.
@@ -78,6 +81,7 @@ func (p *progress) next(stage string, total int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stage, p.done, p.total = stage, 0, total
+	p.tell()
 	p.draw()
 }
 
@@ -86,7 +90,15 @@ func (p *progress) step() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.done++
+	p.tell()
 	p.draw()
+}
+
+// tell needs the lock.
+func (p *progress) tell() {
+	if p.report != nil {
+		p.report(p.stage, p.done, p.total)
+	}
 }
 
 func (p *progress) Write(data []byte) (int, error) {

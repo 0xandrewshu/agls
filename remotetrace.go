@@ -71,14 +71,14 @@ func copyRemoteTrace(host, id string, stdout, stderr io.Writer) error {
 	for _, w := range warnings {
 		_, _ = fmt.Fprintln(stderr, "agls: warning:", dash(w))
 	}
-	return fetchTrace(t, id, "", 0, stdout)
+	return fetchTrace(context.Background(), t, id, "", 0, stdout)
 }
 
 // fetchTrace streams a transcript from another machine. Transcripts can be
 // large, so there is no overall deadline: SSH gives up if the machine goes quiet.
 // key is as for remoteTraceCommand. limit, if not 0, is a deadline after all, for a
 // command that shouldn't wait for one slow machine.
-func fetchTrace(t target, id, key string, limit time.Duration, stdout io.Writer) error {
+func fetchTrace(parent context.Context, t target, id, key string, limit time.Duration, stdout io.Writer) error {
 	command, err := remoteTraceCommand(id, key)
 	if err != nil {
 		return err
@@ -87,7 +87,7 @@ func fetchTrace(t target, id, key string, limit time.Duration, stdout io.Writer)
 		return errors.New("bad SSH destination")
 	}
 	t.Opts = append(slices.Clone(t.Opts), "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
-	ctx := context.Background()
+	ctx := parent
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)

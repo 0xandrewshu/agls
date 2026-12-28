@@ -13,6 +13,7 @@ Usage:
   ` + tracesSyntax + `
   ` + liveSyntax + `
   ` + summarySyntax + `
+  ` + tuiSyntax + `
 
 Other:
   ` + initSyntax + `
@@ -278,6 +279,53 @@ agls summary
   the JSON above:
     agls summary -a
     agls summary -f '.status != "busy"'
+
+agls tui
+
+  Browses what "agls summary" lists, full screen: the agents on the left, grouped by what they
+  need from you, and on the right the selected one's asks and last reply, its whole
+  conversation, and its links. It needs a terminal, and only reads: it can't answer an agent.
+  Colors are off if $NO_COLOR is set.
+
+  The sections are numbered from 1 in the order listed: QUICK, LONG, NOT SUMMARIZED, WAITING
+  ON A JOB, WORKING and NOTHING NEEDED, which starts collapsed. One with no agents isn't listed
+  and takes no number.
+
+  It opens at once and fills in as the machines answer, their conversations are read and the
+  model summarizes them. Until then, tool calls can't be shown.
+
+  It gets the agents as "agls summary" does, so with "enable_ai = true" it sends excerpts to
+  Anthropic in the same way, at the start and on each refresh, automatic ones included.
+  Without it, there are no asks, only the conversations.
+
+  Keys that move act on the side that is lit: the list, or the right side.
+
+  up, down, j, k   in the list, move through sections and agents; on the right side,
+                   scroll 5 lines
+  d, u             half a screen; also pgdn and pgup, and ctrl+d and ctrl+u
+  t, b             top and bottom; also home and G
+  left, right      Summary, Transcript, Links; also h and l
+  enter, tab       light the other side; enter on a section collapses or opens it
+  esc              clear a search, and else go back to the list
+  [, ]             on the right side of a transcript, your previous and next prompt
+  c                in a transcript, show or hide tool calls
+  f                the right side full screen, and back
+  1 to 9           go to a section, or the last; again, to collapse or open it
+  g                group by machine, or by what the agents need
+  /, n, N          search the right side; the next and previous match
+  ?                list the hotkeys
+  r                get the agents again
+  a                get them again every so often: off (the default), or 1 to 60 minutes
+  q, ctrl+c        quit
+
+  A transcript opens at its end. A tool call is its tool's name and the file, pattern or
+  description it was given, never a command or its output, as those can hold secrets. For
+  another machine's agent, c copies its whole transcript here over SSH and leaves those out
+  here. Codex's are only their names. Under 80 columns, only the list or the right side is
+  shown at a time.
+
+  -a, -H, -f, -t work as for summary.
+    agls tui -a
 
 agls jq
 

@@ -65,6 +65,7 @@ $ agls agents -a
 | See what every running agent is doing (last 10 turns), as JSON | `agls live` |
 | See more turns, or only the user's prompts | `agls live -k last_20`, `agls live -k user,last_20` |
 | See what each agent needs from you, one line each, with links | `agls summary` |
+| Browse those, with each agent's conversation, full screen | `agls tui` |
 | List the ready-made filters for `-k` | `agls jq` |
 | Create a config file | `agls init` |
 | Update agls | `agls update` |
@@ -107,8 +108,8 @@ It also finds machines saved in [Herdr](https://herdr.dev) and Rex.
 ## Security
 
 agls only reads, except for `agls update`, which replaces its own binary, and `agls init`, which creates
-its config file. If you turn on `enable_ai`, `agls summary` sends excerpts of conversations to Anthropic,
-and saves the summaries for a day. Transcripts and command lines can hold secrets, so review output before
+its config file. If you turn on `enable_ai`, `agls summary` and `agls tui` send excerpts of conversations to Anthropic,
+and save the summaries for a day. Transcripts and command lines can hold secrets, so review output before
 you share it. See [SECURITY.md](SECURITY.md).
 
 ## Development

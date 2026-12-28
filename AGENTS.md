@@ -9,7 +9,7 @@ does and how it's used.
 - One Go package at the repository root (`main`), with each file's tests beside it in `*_test.go`.
   `main.go` is the entry point and `agents` listing, `procs.go` finds the processes, `claude.go` and
   `codex.go` read each agent's session state, `sessions.go`, `traces.go` and `live.go` are the
-  `sessions`, `trace` and `live` commands, `summary.go` is `agls summary` (`summaryprint.go` prints it, `links.go` finds its links and `jobs.go` its pending jobs), `init.go` is `agls init`, `hosts.go`, `remote.go` and `remotetrace.go` reach
+  `sessions`, `trace` and `live` commands, `summary.go` is `agls summary` (`summaryprint.go` prints it, `links.go` finds its links and `jobs.go` its pending jobs), `tui.go` is `agls tui` (`tuiview.go` draws it, `tuiload.go` is its first load, `tuisections.go` the collapsible sections of its list and `tuimarkdown.go` formats messages), `init.go` is `agls init`, `hosts.go`, `remote.go` and `remotetrace.go` reach
   other machines over SSH, `filter.go` runs the jq filters, `update.go` is `agls update` and `agls version`, and
   `releases.go` reads the builds of each update channel from GitHub.
 - `help.go` holds the text of `agls help`. Change it when a command or flag changes. All help is wrapped
@@ -44,9 +44,9 @@ Run `make test` and `make lint` before committing. The pre-push hook also runs `
 - Use only the standard library and the dependencies in `go.mod`. Check a new dependency's license
   first: MIT, BSD, Apache-2.0 and ISC are fine, copyleft and non-commercial ones are not.
 - agls only reads: it runs `ps`, `lsof`, `git` and `ssh`, and reads the agents' own state
-  folders. It never changes an agent's files. Keep it that way. The one exception is `agls summary`,
-  which runs `claude` to summarize conversations, only if `enable_ai` is on in the config. It's off by
-  default, and nothing else may send a conversation anywhere. It keeps the summaries in agls's own cache folder.
+  folders. It never changes an agent's files. Keep it that way. The one exception is `agls summary`, and
+  `agls tui`, which shows the same: they run `claude` to summarize conversations, only if `enable_ai` is
+  on in the config. It's off by default, and nothing else may send a conversation anywhere. It keeps the summaries in agls's own cache folder.
 - Transcripts and command lines can hold secrets. `live` leaves out command lines. Don't add
   output that could print one, and never put real transcripts, hostnames or paths in tests: use
   invented ones.

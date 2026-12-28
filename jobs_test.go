@@ -44,7 +44,7 @@ func TestJobsFromTranscript(t *testing.T) {
 		`{"type":"queue-operation","content":"<task-notification><task-id>m2</task-id><event>line</event>"}`,
 	}, "\n") + "\n"
 	traces := readTraces([]Session{{SessionID: "a", Transcript: "/t"}}, format,
-		func(Session) (io.Reader, error) { return strings.NewReader(transcript), nil }, func() {})
+		func(Session) (io.Reader, error) { return strings.NewReader(transcript), nil }, func(int, LiveTrace) {})
 	entries := summaryEntries(traces)
 	if len(entries[0].messages) != 1 {
 		t.Errorf("messages: %+v", entries[0].messages)

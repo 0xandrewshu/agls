@@ -273,6 +273,38 @@ enable_ai = true
 - **Update every agls that reads the config file first.** One from before this setting ignores the whole
   file over it, machines included.
 
+### Browsing the summary
+
+`agls tui` shows the same agents full screen. It opens at once: agents appear as each machine answers, under `FOUND`
+until their conversations are read, and move from `SUMMARIZING` to their groups as the model finishes them. You can read
+and move around meanwhile; only tool calls wait until loading ends. A later refresh replaces the list whole.
+
+The list on the left is grouped as above, each group a section with a title. The sections are numbered from 1 in the order listed: `QUICK`,
+`LONG`, `NOT SUMMARIZED`, `WAITING ON A JOB`, `WORKING` and `NOTHING NEEDED`, less any with no agents, which isn't listed
+and takes no number. A number goes to its section, one past the last goes to the last, and pressed again it collapses or
+opens that section, as `enter` does on its title. `NOTHING NEEDED` starts collapsed. With a title
+selected, the right side lists what each agent of the section says; with an agent selected, it shows that agent:
+
+- **Summary:** every ask, pending jobs, your last prompt and the final message of the reply to it.
+- **Transcript:** your prompts and the agent's replies, opened at the newest, each message with its time. `[` and `]` move between your prompts, `/`
+  searches, and `c` adds tool calls: each tool's name with the file, pattern or description it was given. Commands and
+  outputs are never shown, as they can hold secrets. A Codex call is only its name. For another machine's agent, its whole transcript is copied here over SSH, and they are left out here.
+- **Links:** each blocker, plan and PR link, which opens with a click in a terminal with OSC 8 hyperlinks, with its URL
+  in full.
+
+Messages are shown with their headings, lists, bold and code formatted. The keys that move act on the lit side, the
+one with light yellow behind its selected row or its tabs: `up`, `down`, `j` and `k` move through titles and agents,
+or scroll 5 lines; `d` and `u` move half a screen; `t` and `b` go to the top and bottom. `enter` on an agent or `tab`
+lights the right side and lights the list again, as `esc` does. `left` and `right` change the view from either side.
+On the right side of a transcript, `[` and `]` go from one of your prompts to another, and `f` makes it full screen.
+`g` groups the list by machine instead, this one first: each agent then says what it needs in place of its machine,
+and a machine's agents go in the order of the groups above. The choice is not saved. `?` lists every hotkey, in pages
+on a short terminal (`space` for the next). A refresh that moves the selection to another agent hides tool calls. `r`
+gets the agents again, `a` does so every 1 to 60 minutes (off by default, and not saved) and `q` quits; `agls help`
+lists every key. It takes `-a`, `-H`, `-f` and `-t`. It only reads: you can't answer an agent from it. `enable_ai`
+applies as for `agls summary`, at the start and on each refresh, automatic ones included; without it there are no
+asks, only the conversations.
+
 ### Summaries as JSON
 
 `agls summary --json` prints one entry per running agent, in the document that `agls agents --json` uses:

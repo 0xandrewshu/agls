@@ -144,12 +144,14 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-func newSSHRunner(timeout time.Duration) sshRunner {
+// newSSHRunner runs commands over SSH, each for at most the timeout, and none
+// past the end of parent.
+func newSSHRunner(parent context.Context, timeout time.Duration) sshRunner {
 	return func(t target, command string) ([]byte, error) {
 		if !safeDest(t.Dest) {
 			return nil, errors.New("bad SSH destination")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(parent, timeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "ssh", sshArgs(t, command, min(timeout/2, connectTimeout))...) //nolint:gosec // G204: no local shell; destination checked above
 		stdout := &cappedBuffer{max: maxReply}
@@ -197,6 +199,10 @@ type source[T any] struct {
 	command string                        // run on other machines
 	local   func() ([]T, []string, error) // items and warnings from this one
 	setHost func(*T, string)
+	// asking and answered, if set, say how far it is: which machines are asked, and
+	// each one's reply as it comes, from several goroutines.
+	asking   func(names []string)
+	answered func(hostStatus, []T)
 }
 
 // queryHosts asks every target at once. A failure is recorded against its host
@@ -241,6 +247,9 @@ func queryHosts[T any](targets []target, ssh sshRunner, from source[T]) ([]hostS
 				}
 				results[i] = reply.Sessions
 			}
+			if from.answered != nil {
+				from.answered(statuses[i], results[i])
+			}
 		}()
 	}
 	wg.Wait()
@@ -272,6 +281,16 @@ func gather[T any](allHosts bool, host string, ssh sshRunner, stderr io.Writer, 
 			warnings = append(warnings, "config ignored: "+configErr.Error())
 		}
 	}
+	if from.asking != nil {
+		var names []string
+		if host == localName {
+			names = append(names, localName)
+		}
+		for _, t := range targets {
+			names = append(names, t.Name)
+		}
+		from.asking(names)
+	}
 	if host == localName {
 		status := hostStatus{Name: localName, Source: localName, OK: true}
 		found, notes, err := from.local()
@@ -283,6 +302,9 @@ func gather[T any](allHosts bool, host string, ssh sshRunner, stderr io.Writer, 
 		}
 		statuses, items = append(statuses, status), append(items, found...)
 		warnings = append(warnings, notes...)
+		if from.answered != nil {
+			from.answered(status, found)
+		}
 	}
 	remoteStatuses, remoteItems := queryHosts(targets, ssh, from)
 	statuses = append(append(statuses, remoteStatuses...), failed...)
@@ -504,7 +526,7 @@ func listAgents(args []string, stdout, stderr io.Writer) error {
 	if err := chooseHosts(flags, allHosts, stderr); err != nil {
 		return err
 	}
-	statuses, sessions, answered, _ := gather(*allHosts, *host, newSSHRunner(*timeout), stderr, runningAgents)
+	statuses, sessions, answered, _ := gather(*allHosts, *host, newSSHRunner(context.Background(), *timeout), stderr, runningAgents)
 	if *current {
 		sessions = inDirs(dirs, sessions, func(s Session) string { return s.CWD })
 	}

@@ -181,19 +181,7 @@ func writeGroups(out *strings.Builder, entries []summaryEntry, view summaryView)
 	pad := func(code, text string, width int) string {
 		return view.color(code, text) + strings.Repeat(" ", width-utf8.RuneCountInString(text))
 	}
-	// Those on idle machines first, then those that have waited longest.
-	ordered := slices.Clone(entries)
-	slices.SortStableFunc(ordered, func(a, b summaryEntry) int {
-		rank := func(e summaryEntry) int {
-			if slices.Contains(view.idle, e.Host) {
-				return 0
-			}
-			return 1
-		}
-		aAgo, _ := view.ago(a)
-		bAgo, _ := view.ago(b)
-		return cmp.Or(rank(a)-rank(b), cmp.Compare(bAgo, aAgo))
-	})
+	ordered := view.order(entries)
 
 	for _, group := range summaryGroups {
 		var in []summaryEntry
@@ -238,6 +226,24 @@ func writeGroups(out *strings.Builder, entries []summaryEntry, view summaryView)
 			view.writeLinks(out, e, "      ", saysAt)
 		}
 	}
+}
+
+// order is that of the agents within each group: those on idle machines first,
+// then those that have waited longest.
+func (v summaryView) order(entries []summaryEntry) []summaryEntry {
+	ordered := slices.Clone(entries)
+	slices.SortStableFunc(ordered, func(a, b summaryEntry) int {
+		rank := func(e summaryEntry) int {
+			if slices.Contains(v.idle, e.Host) {
+				return 0
+			}
+			return 1
+		}
+		aAgo, _ := v.ago(a)
+		bAgo, _ := v.ago(b)
+		return cmp.Or(rank(a)-rank(b), cmp.Compare(bAgo, aAgo))
+	})
+	return ordered
 }
 
 // headline is what an agent's one line says.
