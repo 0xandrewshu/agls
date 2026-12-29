@@ -33,6 +33,14 @@ prereleases need. It asks two questions, where Enter means no:
 
 Without a terminal it asks nothing and uses the defaults. It never changes a file that's already there.
 
+`agls config KEY VALUE` changes one setting, such as `agls config enable_ai true`:
+
+- It creates the file first, with the defaults and without asking anything, if there is none.
+- `KEY` is a setting's name, with or without its section: `enable_ai` or `summary.enable_ai`.
+- The rest of the file, comments included, stays as it is.
+- It writes nothing if agls couldn't use the result: a value that isn't allowed, or another error in the file.
+- To add machines (`[[hosts]]`), edit the file.
+
 #### Moving from config.json
 
 agls up to v0.9.0 read `config.json`. It's no longer read: if it's the only config file, agls warns
@@ -247,7 +255,8 @@ WORKING (1)
 NOTHING NEEDED (1): web (local)
 ```
 
-That is with a model, which is off by default. To turn it on:
+That is with a model, which is off by default. To turn it on, run `agls config enable_ai true`, or put this in the
+config file:
 
 ```toml
 [summary]

@@ -160,6 +160,7 @@ Usage:
 Other:
   agls traces    the old name of agls trace
   agls init      create the config file, after a few questions
+  agls config    change a setting: agls config KEY VALUE
   agls doctor    check the config file for errors and leftovers
   agls version   print this version and whether there is a newer one
   agls update    install the latest release, if newer

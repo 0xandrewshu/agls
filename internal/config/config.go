@@ -95,24 +95,33 @@ func LoadConfig(dir string) (Config, error) {
 // Check reads config.toml in dir as LoadConfig does, and returns everything wrong
 // with it, in the file's order where there is one. The config is only to be used if nothing is fatal.
 func Check(dir string) (Config, []Problem) {
+	_, oldErr := os.Stat(filepath.Join(dir, "config.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "config.toml")) //nolint:gosec // G304: agls's own config file
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return Config{}, []Problem{{err.Error(), true}}
+	}
+	c, problems := parse(string(data))
+	switch {
+	case missing && oldErr == nil:
+		problems = slices.Insert(problems, 0, Problem{"there is only a config.json, which is no longer read; move its settings to config.toml, with herdr and rex under [discovery]", true})
+	case oldErr == nil:
+		problems = slices.Insert(problems, 0, Problem{"the config.json beside it is no longer read; delete it", false})
+	}
+	return c, problems
+}
+
+// parse reads the text of a config.toml, and returns everything wrong with it.
+func parse(text string) (Config, []Problem) {
 	var c Config
 	var problems []Problem
 	add := func(fatal bool, format string, args ...any) {
 		problems = append(problems, Problem{fmt.Sprintf(format, args...), fatal})
 	}
-	_, oldErr := os.Stat(filepath.Join(dir, "config.json"))
-
-	meta, err := toml.DecodeFile(filepath.Join(dir, "config.toml"), &c)
-	missing := errors.Is(err, fs.ErrNotExist)
-	switch {
-	case missing && oldErr == nil:
-		add(true, "there is only a config.json, which is no longer read; move its settings to config.toml, with herdr and rex under [discovery]")
-	case missing:
-	case err != nil: // the decoder stops at the first
+	meta, err := toml.Decode(text, &c)
+	if err != nil { // the decoder stops at the first
 		add(true, "%v", err)
 		return c, problems
-	case oldErr == nil:
-		add(false, "the config.json beside it is no longer read; delete it")
 	}
 
 	network := false

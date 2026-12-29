@@ -40,7 +40,7 @@ func TestHelpFitsWidth(t *testing.T) {
 	const width = 95
 	for name, text := range map[string]string{
 		"help": helpText, "usage": usage, "agents": remote.AgentsHelp, "sessions": trace.SessionsHelp, "trace": trace.TracesUsage,
-		"live": trace.LiveHelp, "summary": summary.Help, "tui": tui.Help, "jq": trace.RecipesHelp, "init": initHelp, "doctor": doctorHelp, "config": initIntro, "version": update.VersionHelp, "update": update.UpdateHelp,
+		"live": trace.LiveHelp, "summary": summary.Help, "tui": tui.Help, "jq": trace.RecipesHelp, "init": initHelp, "doctor": doctorHelp, "config": configHelp, "config file": initIntro, "version": update.VersionHelp, "update": update.UpdateHelp,
 	} {
 		for _, line := range strings.Split(text, "\n") {
 			if n := len([]rune(line)); n > width {

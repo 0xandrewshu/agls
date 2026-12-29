@@ -27,6 +27,7 @@ Usage:
 
 Other:
   ` + initSyntax + `
+  ` + configSyntax + `
   agls doctor
   agls version [--list [CHANNEL]]
   agls update [--version V]
@@ -371,6 +372,15 @@ agls init
   Claude may write summaries ("enable_ai"). For remote machines, it prints a prompt for an AI
   agent to add them. Enter means no. Without a terminal it asks nothing and uses the defaults.
   If the file already exists, it changes nothing and exits non-zero.
+
+agls config KEY VALUE
+  Changes one setting in the config file, and creates the file first, with the defaults, if
+  there is none. The rest of the file, comments included, stays as it is. KEY is a setting in
+  the file, such as enable_ai or always_all_hosts, with or without its section
+  (summary.enable_ai). Machines ([[hosts]]) can only be added by editing the file. It writes
+  nothing if agls couldn't use the result, such as with a value that isn't allowed.
+    agls config enable_ai true
+    agls config default_command tui
 
 agls doctor
   Checks the config file, and lists everything wrong with it. An error makes agls ignore the

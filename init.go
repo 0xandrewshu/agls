@@ -38,10 +38,10 @@ config file that's already there.`
 	firstSection  = "# --- General ---"
 	updateSection = "# --- Updates ---"
 
-	initIntro = `# agls settings, from "agls init". The values are the defaults, except for your
-# answers there, and the lines starting with "#" and no space are examples to
-# uncomment. A misspelled or misplaced setting is a warning, and agls then
-# ignores the whole file and asks no other machines.
+	initIntro = `# agls settings, from "agls init" or "agls config". The values are the defaults,
+# except for what you chose there, and the lines starting with "#" and no space
+# are examples to uncomment. A misspelled or misplaced setting is a warning, and
+# agls then ignores the whole file and asks no other machines.
 
 `
 )
@@ -107,16 +107,26 @@ func createConfig(dir string, in io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
-		_, _ = fmt.Fprintln(stderr, "agls: warning: the config.json there is from an older agls and isn't read; move its settings to config.toml")
-	}
+	warnOldConfig(dir, stderr)
 	if answers.ai {
-		if _, err := exec.LookPath("claude"); err != nil {
-			_, _ = fmt.Fprintln(stderr, "agls: warning: summaries need the claude command, which isn't installed")
-		}
+		warnNoClaude(stderr)
 	}
 	_, err = io.WriteString(stdout, initResult(shown, answers))
 	return err
+}
+
+// warnOldConfig is for when a config.toml has just been created.
+func warnOldConfig(dir string, stderr io.Writer) {
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
+		_, _ = fmt.Fprintln(stderr, "agls: warning: the config.json there is from an older agls and isn't read; move its settings to config.toml")
+	}
+}
+
+// warnNoClaude is for when AI summaries have just been turned on.
+func warnNoClaude(stderr io.Writer) {
+	if _, err := exec.LookPath("claude"); err != nil {
+		_, _ = fmt.Fprintln(stderr, "agls: warning: summaries need the claude command, which isn't installed")
+	}
 }
 
 func askInit(in io.Reader, out io.Writer) (a initAnswers, err error) {
@@ -194,5 +204,5 @@ To add your remote machines, give an AI agent this prompt:
 Each machine needs agls installed too, and SSH key login.
 `
 	}
-	return text + "\nTo change a setting later, edit the file.\n"
+	return text + "\nTo change a setting later, edit the file or run \"agls config KEY VALUE\".\n"
 }

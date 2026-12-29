@@ -8,11 +8,11 @@ does and how it's used.
 
 - The root package (`main`) is the command line: `main.go` is the entry point, `agents.go` is
   `agls agents` and the usage text, `help.go` is `agls help`,
-  `init.go` is `agls init` and `doctor.go` is `agls doctor`.
+  `init.go` is `agls init`, `config.go` is `agls config` and `doctor.go` is `agls doctor`.
 - The rest is under `internal/`, with each file's tests beside it. A package imports only the ones
   listed above it:
   - `cli` has what the commands share: flags, jq filters, tables, progress and help strings.
-  - `config` reads `config.toml`.
+  - `config` reads `config.toml`, and edits its text for `agls config` (`set.go`).
   - `agent` finds the processes (`procs.go`) and reads Claude Code's and Codex's session state
     (`claude.go`, `codex.go`).
   - `update` is `agls update` and `agls version`, and `releases.go` reads the builds of each update

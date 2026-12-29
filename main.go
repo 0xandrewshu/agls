@@ -2,7 +2,7 @@
 // and on others it reaches over SSH. It runs on macOS or Linux. Listing and
 // tracing only read: ps, lsof, git, ssh to the other machines and the agents'
 // own state directories. Only `update` writes, by replacing the agls binary,
-// `init`, which creates the config file, and `summary`, which keeps its summaries
+// `init` and `config`, which create or change the config file, and `summary`, which keeps its summaries
 // in agls's own cache folder, as `tui` does. Only `summary` and `tui` send
 // conversations anywhere, through `claude`, if enable_ai is on.
 package main
@@ -31,7 +31,7 @@ import (
 var version = "dev"
 
 var commands = map[string]func([]string, io.Writer, io.Writer) error{
-	"agents": listAgents, "sessions": trace.ListSessions, "trace": trace.Run, "live": trace.Live, "summary": summary.Run, "tui": tui.Run, "init": initConfig, "doctor": doctor,
+	"agents": listAgents, "sessions": trace.ListSessions, "trace": trace.Run, "live": trace.Live, "summary": summary.Run, "tui": tui.Run, "init": initConfig, "config": configure, "doctor": doctor,
 	"version": update.VersionCommand, "update": update.Run,
 	"help": help, "jq": trace.JQRecipes,
 	"traces": trace.RunOld,

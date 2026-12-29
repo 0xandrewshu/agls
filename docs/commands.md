@@ -91,6 +91,8 @@ Press `?` inside it for the keys.
 | Create a config file | `agls init` |
 | Check the config file for errors and leftovers | `agls doctor` |
 | Choose what `agls` runs without arguments | `default_command = "tui"` under `[general]` in the [config file](reference.md#a-default-command) |
+| Have Claude write the [summaries](reference.md#summaries) | `agls config enable_ai true` |
+| Change another setting | `agls config KEY VALUE` |
 | List the ready-made filters for `-k` | `agls jq` |
 | See your version, and whether there's a newer one | `agls version` |
 | Update agls | `agls update` |

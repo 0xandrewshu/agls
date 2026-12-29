@@ -32,11 +32,11 @@ curl -fsSL https://github.com/0xandrewshu/agls/releases/latest/download/install.
 
 This installs to `~/.local/bin/agls`. It runs on Linux and macOS, and needs no configuration.
 
-To put it on another Linux machine over SSH (use `arm64` for an ARM machine):
+To have Claude write the summaries in `agls summary` and `agls tui`, which
+[sends excerpts of conversations to Anthropic](docs/reference.md#summaries):
 
 ```sh
-curl -fsSL https://github.com/0xandrewshu/agls/releases/latest/download/agls_linux_amd64.tar.gz |
-  ssh HOST 'mkdir -p ~/.local/bin && tar -xzf - -C ~/.local/bin agls'
+agls config enable_ai true
 ```
 
 ## Screenshots
@@ -68,8 +68,7 @@ curl -fsSL https://github.com/0xandrewshu/agls/releases/latest/download/agls_lin
 
 - `-a` asks every machine, and `-H HOST` one other. `-j` prints JSON from `agents`, `sessions` and `summary`.
 - `-f` takes any [jq](https://jqlang.org) expression on the [JSON fields](docs/reference.md#json-output); you don't need jq.
-- With `enable_ai = true` under `[summary]` in the config file, `summary` and `tui` sort agents by what they need, and
-  [send excerpts to Anthropic](docs/reference.md#summaries).
+- With `enable_ai` on, `summary` and `tui` sort agents by what they need.
 - `default_command = "tui"` under `[general]` in the config file makes `agls` alone run that command.
 
 [Commands by use case](docs/commands.md) has more examples, and `agls help` describes every command and flag.
@@ -97,10 +96,11 @@ It also finds machines saved in [Herdr](https://herdr.dev) and Rex.
 
 ## Security
 
-agls only reads, except for `agls update`, which replaces its own binary, and `agls init`, which creates
-its config file. If you turn on `enable_ai`, `agls summary` and `agls tui` send excerpts of conversations to Anthropic,
-and save the summaries for a day. Transcripts and command lines can hold secrets, so review output before
-you share it. See [SECURITY.md](SECURITY.md).
+agls only reads, except for `agls update`, which replaces its own binary, and `agls init` and
+`agls config`, which create or change its config file. If you turn on `enable_ai`, `agls summary` and
+`agls tui` send excerpts of conversations to Anthropic, and keep the summaries until they've gone unused for
+a day. Transcripts and command lines can hold secrets, so review output before you share it. See
+[SECURITY.md](SECURITY.md).
 
 ## Development
 
