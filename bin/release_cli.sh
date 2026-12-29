@@ -17,7 +17,7 @@
 # version is made in the public repository, from a copy of an rc.
 set -euo pipefail
 
-# As release.yml checks them, and agls reads them (versionRe in releases.go): a number has at most 9 digits.
+# As release.yml checks them, and agls reads them (versionRe in internal/update/releases.go): a number has at most 9 digits.
 NUMBERS='v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'
 RELEASE_PATTERN="^$NUMBERS\$"
 VERSION_PATTERN="^$NUMBERS(-(dev|alpha|beta|rc)\.[1-9][0-9]{0,8})?\$"

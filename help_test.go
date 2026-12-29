@@ -4,6 +4,18 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"agls/internal/tui"
+
+	"agls/internal/summary"
+
+	"agls/internal/trace"
+
+	"agls/internal/remote"
+
+	"agls/internal/update"
+
+	"agls/internal/agent"
 )
 
 // -f takes field names, so help has to list every one.
@@ -14,7 +26,7 @@ func TestHelpListsEveryField(t *testing.T) {
 	for _, name := range strings.Split(list, ",") {
 		listed[strings.TrimSpace(name)] = true
 	}
-	fields := reflect.TypeOf(Session{})
+	fields := reflect.TypeOf(agent.Session{})
 	for i := range fields.NumField() {
 		name, _, _ := strings.Cut(fields.Field(i).Tag.Get("json"), ",")
 		if !listed[name] {
@@ -27,8 +39,8 @@ func TestHelpListsEveryField(t *testing.T) {
 func TestHelpFitsWidth(t *testing.T) {
 	const width = 95
 	for name, text := range map[string]string{
-		"help": helpText, "usage": usage, "agents": agentsHelp, "sessions": sessionsHelp, "trace": tracesUsage,
-		"live": liveHelp, "summary": summaryHelp, "tui": tuiHelp, "jq": recipesHelp, "init": initHelp, "config": initIntro, "version": versionHelp, "update": updateHelp,
+		"help": helpText, "usage": usage, "agents": remote.AgentsHelp, "sessions": trace.SessionsHelp, "trace": trace.TracesUsage,
+		"live": trace.LiveHelp, "summary": summary.Help, "tui": tui.Help, "jq": trace.RecipesHelp, "init": initHelp, "doctor": doctorHelp, "config": initIntro, "version": update.VersionHelp, "update": update.UpdateHelp,
 	} {
 		for _, line := range strings.Split(text, "\n") {
 			if n := len([]rune(line)); n > width {

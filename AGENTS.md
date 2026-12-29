@@ -6,20 +6,31 @@ does and how it's used.
 
 ## Layout
 
-- One Go package at the repository root (`main`), with each file's tests beside it in `*_test.go`.
-  `main.go` is the entry point and `agents` listing, `procs.go` finds the processes, `claude.go` and
-  `codex.go` read each agent's session state, `sessions.go`, `traces.go` and `live.go` are the
-  `sessions`, `trace` and `live` commands, `summary.go` is `agls summary` (`summaryprint.go` prints it, `links.go` finds its links and `jobs.go` its pending jobs), `tui.go` is `agls tui` (`tuiview.go` draws it, `tuiload.go` is its first load, `tuisections.go` the collapsible sections of its list and `tuimarkdown.go` formats messages), `init.go` is `agls init`, `hosts.go`, `remote.go` and `remotetrace.go` reach
-  other machines over SSH, `filter.go` runs the jq filters, `update.go` is `agls update` and `agls version`, and
-  `releases.go` reads the builds of each update channel from GitHub.
+- The root package (`main`) is the command line: `main.go` is the entry point, `agents.go` is
+  `agls agents` and the usage text, `help.go` is `agls help`,
+  `init.go` is `agls init` and `doctor.go` is `agls doctor`.
+- The rest is under `internal/`, with each file's tests beside it. A package imports only the ones
+  listed above it:
+  - `cli` has what the commands share: flags, jq filters, tables, progress and help strings.
+  - `config` reads `config.toml`.
+  - `agent` finds the processes (`procs.go`) and reads Claude Code's and Codex's session state
+    (`claude.go`, `codex.go`).
+  - `update` is `agls update` and `agls version`, and `releases.go` reads the builds of each update
+    channel from GitHub. It uses only `cli` and `config`.
+  - `remote` finds other machines (`hosts.go`) and asks them over SSH (`remote.go`).
+  - `trace` is the `sessions`, `trace`, `live` and `jq` commands, and traces on other machines.
+  - `summary` is `agls summary` (`summaryprint.go` prints it, `links.go` finds its links and
+    `jobs.go` its pending jobs).
+  - `tui` is `agls tui` (`tuiview.go` draws it, `tuiload.go` is its first load, `tuisections.go` the
+    collapsible sections of its list and `tuimarkdown.go` formats messages).
 - `help.go` holds the text of `agls help`. Change it when a command or flag changes. All help is wrapped
   by hand at 95 columns, which a test checks.
-- `docs/trace-recipes.md` is embedded in the binary (`agls jq`). Its headings keep the form
+- `docs/trace-recipes.md` is embedded in the binary by `docs/embed.go` (`agls jq`). Its headings keep the form
   `## "KEY", "ALIAS" - DESCRIPTION` (the alias is optional), and a test runs every recipe.
 - `docs/config.toml.example` is embedded in the binary. `agls init` writes it without its introduction and
   its last section, the update channels, so keep those two where they are.
-- `utils/release/external/install.sh` is embedded in the binary (`agls update`) and fetched by URL by
-  users, so don't move it.
+- `utils/release/external/install.sh` is embedded in the binary by `embed.go` beside it (`agls update`)
+  and fetched by URL by users, so don't move it.
 - `utils/release/internal/` and `bin/release_cli.sh` cut a release. `docs/releasing.md` has the steps.
 - `bin/wt` makes and removes git worktrees beside the repository (`bin/wt help`).
 - `utils/git_hooks/` holds the git hooks, `.golangci.yml` the lint rules, `.gitleaks.toml` the secret

@@ -59,12 +59,45 @@ rex = false
 The `incus` setting is gone: list those VMs under `hosts`, with any jump host set in
 `~/.ssh/config`.
 
+#### Moving to [general]
+
+Up to v0.13.0, `always_all_hosts` and `summary_short_url` were at the top of the file, above any `[section]`. They
+now go under `[general]`. Left at the top, each is an error, and agls ignores the whole file with a warning, machines
+included. An agls from before `[general]` ignores a file that has it in the same way, so on each machine, update agls and
+move the settings together.
+
+### Checking the config file
+
+`agls doctor` lists everything wrong with the config file. It changes nothing and contacts no machine.
+
+- **Errors** make agls ignore the whole file: broken TOML or a value of the wrong type (it stops at the first of these),
+  an unknown setting, one in the wrong section, or a value agls can't use. It then exits non-zero.
+- **Warnings** are extras that the rest of the file works without: settings that no longer do anything, `[[hosts]]` that
+  are never asked because they have no usable destination or repeat an earlier one, and a leftover `config.json`.
+
+### A default command
+
+With this in the config file, `agls` without arguments runs that command instead of
+printing its usage:
+
+```toml
+[general]
+default_command = "tui"
+```
+
+- It is `agents`, `sessions`, `trace`, `live`, `summary` or `tui`. Any other value is an error, and agls then ignores
+  the whole file, with a warning.
+- It runs as if typed with no flags. To give flags, name the command: `agls tui -a`.
+- `agls -h` still prints the usage.
+- Update every agls that reads the file before adding it: an older one ignores the whole file.
+
 ### Always asking every machine
 
-With this at the top of the config file, above any `[section]`, agls acts as if `-a` were given to
+With this in the config file, agls acts as if `-a` were given to
 `agents`, `sessions`, `trace`, `live` and `summary`:
 
 ```toml
+[general]
 always_all_hosts = true
 ```
 
@@ -156,7 +189,8 @@ the table's order (see [Tables](#tables)). Values that aren't known are omitted.
 | `cpu_percent`, `mem_mb` | as reported by `ps` |
 | `started_at_ms`, `elapsed_secs` | process start and age |
 | `cwd`, `project_name`, `git_branch` | working directory |
-| `session_match`, `background` | Codex only, see below |
+| `session_match` | Codex only, see below |
+| `background` | a background session, with no terminal of its own, see below |
 | `session_id`, `name`, `status`, `version`, `model` | the agent's session |
 | `config_root`, `transcript_path` | the agent's state on disk |
 | `children` | descendant processes (`pid`, `command`, `mem_kb`) |
@@ -221,7 +255,7 @@ enable_ai = true
 ```
 
 - **What it sends:** for each running agent, its machine's name, status, project and branch, and the first turn and last
-  3 of its conversation, with long messages cut, the prompts of its pending cron jobs and wakeups, and its blocker and plan URLs.
+  3 of its conversation, with long messages cut (a long final reply keeps its first 1,000 and last 1,500 characters), the prompts of its pending cron jobs and wakeups, and its blocker and plan URLs.
   Other tool calls and results are left out. It goes to
   Anthropic, also for Codex agents and those on other machines, and isn't checked for secrets.
 - **How:** several runs of `claude -p` at once, each for about 5 agents, with the `haiku` model, no tools and no saved session.
@@ -229,8 +263,11 @@ enable_ai = true
   has `--safe-mode`.
 - **Groups:** `QUICK` is something you can do in a few minutes and `LONG` needs a sitting, as the model judges
   it. In each, agents on machines where no agent is working come first, then those last active longest ago.
-  `NOTHING NEEDED` only names its agents. `-v` lists them in full, and adds each agent's branch, what it's doing
-  and everything it needs.
+  Every background session is under `BACKGROUND` instead, whatever it needs.
+  An agent that has had no message is under `NO MESSAGES YET`. `NOT SUMMARIZED` is for unknown cases: the model left
+  the agent out, or its conversation can't be read.
+  `NO MESSAGES YET`, `NOTHING NEEDED` and `BACKGROUND` only name their agents. `-v` lists them in full, and adds each agent's branch,
+  what it's doing and everything it needs.
 - **Jobs:** an agent that needs nothing but has a job pending is under `WAITING ON A JOB`, with what it's waiting
   for, such as `1 background command (2h10m), 1 cron job (every 30 minutes)`. The times are since the job started.
   A job is a background command, monitor, cron job, wakeup or background agent that Claude Code's transcript shows
@@ -250,7 +287,7 @@ enable_ai = true
   `docs-site#12`, using OSC 8 hyperlinks. With `enable_ai`, a blocker or plan link is followed by the model's few words
   on what it asks or what the plan is for, from the conversation. iTerm2, kitty, WezTerm, Ghostty, Windows Terminal and GNOME Terminal support
   them, among others. A terminal without them shows only the label, with no URL. Piped output keeps full URLs. To make `-s` the default, put
-  `summary_short_url = true` at the top of the config file, above any `[section]`; `-s=false` prints full URLs for one
+  `summary_short_url = true` under `[general]` in the config file; `-s=false` prints full URLs for one
   run. Update agls before adding it: an older one ignores the whole file.
 - **As JSON:** `agls summary --json` prints the same agents, waiting first and at work last (see
   [below](#summaries-as-json)).
@@ -277,12 +314,14 @@ enable_ai = true
 
 `agls tui` shows the same agents full screen. It opens at once: agents appear as each machine answers, under `FOUND`
 until their conversations are read, and move from `SUMMARIZING` to their groups as the model finishes them. You can read
-and move around meanwhile; only tool calls wait until loading ends. A later refresh replaces the list whole.
+and move around meanwhile; only tool calls wait until loading ends. An agent that the model is still summarizing has a spinner beside it. On a
+later refresh every agent has one until it's known which need a new summary, and then only those do; the list is replaced
+whole once it ends.
 
 The list on the left is grouped as above, each group a section with a title. The sections are numbered from 1 in the order listed: `QUICK`,
-`LONG`, `NOT SUMMARIZED`, `WAITING ON A JOB`, `WORKING` and `NOTHING NEEDED`, less any with no agents, which isn't listed
-and takes no number. A number goes to its section, one past the last goes to the last, and pressed again it collapses or
-opens that section, as `enter` does on its title. `NOTHING NEEDED` starts collapsed. With a title
+`LONG`, `NOT SUMMARIZED`, `WAITING ON A JOB`, `WORKING`, `NO MESSAGES YET`, `NOTHING NEEDED` and `BACKGROUND`, less any with no agents,
+which isn't listed and takes no number. A number goes to its section, one past the last goes to the last, and pressed again it collapses or
+opens that section, as `enter` does on its title. `NOTHING NEEDED` and `BACKGROUND` start collapsed. With a title
 selected, the right side lists what each agent of the section says; with an agent selected, it shows that agent:
 
 - **Summary:** every ask, pending jobs, your last prompt and the final message of the reply to it.
@@ -359,6 +398,9 @@ Finding agents requires `ps`, plus `lsof` on macOS. `git` is used for branch nam
 - **Claude Code**: `~/.claude/sessions/<pid>.json` (or under `$CLAUDE_CONFIG_DIR` as set for `agls`;
   agents using a different config directory are listed without session details). The model comes from
   the session transcript.
+- **Claude Code background sessions** are listed with `"background": true` and no `tty`. The processes of
+  the background service aren't listed: its supervisor, the terminal hosts of its sessions and the spares it
+  keeps ready, until one is put to use.
 - **Codex**: the `rollout-*.jsonl` session files that processes hold open. Before a session's first
   message there is no file, so no session ID.
   - A Codex that runs its own session (`--no-daemon`, older releases) holds the file itself.

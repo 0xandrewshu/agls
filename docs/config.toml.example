@@ -4,22 +4,28 @@
 # The file is optional, and so is each setting. The values below are the
 # defaults, and the lines starting with "#" and no space are examples to
 # uncomment. A misspelled or misplaced setting is a warning, and agls then
-# ignores the whole file and asks no other machines.
+# ignores the whole file and asks no other machines. "agls doctor" checks it.
 
-# --- Other machines -----------------------------------------------------------
+# --- General ------------------------------------------------------------------
+
+# Update every agls that reads this file before adding this section: one from
+# before it ignores the whole file. In older versions, always_all_hosts and
+# summary_short_url were above the first [section]; there, they are now errors.
+[general]
 
 # Ask the other machines every time, as if --all-hosts (-a) were given to each
-# command that has it. To ask only this machine for once, give -a=false. Keep
-# this line above the first [section], or it counts as part of that section.
-# First update agls on this machine, and remove the line, even if it's false,
-# before going back to an agls from before this setting.
+# command that has it. To ask only this machine for once, give -a=false.
 always_all_hosts = false
 
 # Print the links of "agls summary" as short labels that open them, as if
-# --short-urls (-s) were given. For full links once, give -s=false. Keep this
-# line above the first [section] too, and as above, update agls first and remove
-# the line before going back.
+# --short-urls (-s) were given. For full links once, give -s=false.
 summary_short_url = false
+
+# The command that "agls" runs without arguments: "agents", "sessions", "trace",
+# "live", "summary" or "tui". Not set, it prints a short usage message.
+#default_command = "tui"
+
+# --- Other machines -----------------------------------------------------------
 
 # Machines to ask with -a or always_all_hosts. Repeat the block for each one,
 # with a different name: of two with the same name or destination, only the first

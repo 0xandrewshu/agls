@@ -1,7 +1,7 @@
 # 🎠 agls - querying agents and traces
 
-agls lists the Claude Code and Codex agents running on your machines, and prints what they've
-been doing.
+agls lists your carousel of Claude Code and Codex agents running on your machines, and prints
+what they've been doing.
 
 It's a small, read-only command for engineers who run many agents at once, across terminals,
 worktrees and machines.
@@ -39,50 +39,40 @@ curl -fsSL https://github.com/0xandrewshu/agls/releases/latest/download/agls_lin
   ssh HOST 'mkdir -p ~/.local/bin && tar -xzf - -C ~/.local/bin agls'
 ```
 
+## Screenshots
+
+`agls agents` lists the running agents:
+
+![agls agents --all-hosts: six agents on three machines, with their status, session ID, branch and directory](docs/screenshots/agents.png)
+
+`agls trace` prints a session's transcript:
+
+![agls trace: the user's prompts and the agent's replies about a flaky test](docs/screenshots/trace.png)
+
+`agls tui` browses what each agent needs from you, full screen, with `enable_ai` on:
+
+![agls tui: the list of agents on the left, and the selected agent's summary on the right](docs/screenshots/tui.png)
+
+[More screenshots](docs/screenshots.md): `sessions`, `live` and `summary`.
+
 ## Using agls
 
-```console
-$ agls agents -a
-#  MACHINE   AGENT   STATUS  SESSION ID                            BRANCH       CWD
-1  local     claude  busy    3f0c7a52-1b7e-4c1d-9a53-6f2f0f9f2d11  feat/search  ~/shop
-2  buildbox  claude  idle    b81d24e6-70aa-4e0b-8a36-0c4be1c7a9d4  main         ~/api
-```
-
-| When you want to... | Run |
+| Command | What it does |
 | --- | --- |
-| See the agents on this machine | `agls agents` |
-| See them on every machine | `agls agents -a` |
-| See them on one other machine | `agls agents -H HOST` |
-| See only those in this directory | `agls agents -c` |
-| See only the busy ones | `agls agents -f '.status == "busy"'` |
-| Find a session, running or ended | `agls sessions` |
-| See the most recently active first | `agls sessions -s last_active` |
-| See full paths, and plain seconds and bytes | `agls sessions -r` |
-| Find the live ones in this directory | `agls sessions -c` |
-| Read a session in the terminal | `agls trace SESSION-ID` |
-| Read only its last 10 turns | `agls trace -k last_10,fmt_shell SESSION-ID` |
-| Get its raw transcript | `agls trace -r SESSION-ID` |
-| See what every running agent is doing (last 10 turns), as JSON | `agls live` |
-| See more turns, or only the user's prompts | `agls live -k last_20`, `agls live -k user,last_20` |
-| See what each agent needs from you, one line each, with links | `agls summary` |
-| Browse those, with each agent's conversation, full screen | `agls tui` |
-| List the ready-made filters for `-k` | `agls jq` |
-| Create a config file | `agls init` |
-| Update agls | `agls update` |
+| `agls agents` | Lists running agents. `-c` for this directory, `-f '.status == "busy"'` to filter. |
+| `agls sessions` | Lists transcripts, running or ended. `-s last_active` for the newest first. |
+| `agls trace SESSION-ID` | Prints a session's transcript. `-k last_10,fmt_shell` for the last 10 turns, `-r` for the raw file. |
+| `agls live` | Shows what running agents are doing, as JSON. `-k user,last_20` for only your prompts. |
+| `agls summary` | Lists what each agent needs from you, with links. |
+| `agls tui` | Browses the summary and each conversation, full screen. |
 
-`agls help` describes every command and flag.
+- `-a` asks every machine, and `-H HOST` one other. `-j` prints JSON from `agents`, `sessions` and `summary`.
+- `-f` takes any [jq](https://jqlang.org) expression on the [JSON fields](docs/reference.md#json-output); you don't need jq.
+- With `enable_ai = true` under `[summary]` in the config file, `summary` and `tui` sort agents by what they need, and
+  [send excerpts to Anthropic](docs/reference.md#summaries).
+- `default_command = "tui"` under `[general]` in the config file makes `agls` alone run that command.
 
-### Tips
-
-- Ask an agent for a summary: "Run `agls live -k full_agents,last_5` to summarize what
-  we've been working on." Each entry also includes metadata (eg trace filepath) for additional processing.
-- `agls summary` quotes each conversation. To have a model sort them into quick and long asks, set `enable_ai = true` under
-  `[summary]` in the config file; that [sends excerpts to Anthropic](docs/reference.md#summaries).
-- `-a` and `-H` also work with `sessions`, `trace`, `live` and `summary`, and `-j` prints JSON from
-  `agents`, `sessions` and `summary`.
-- `-f` takes any [jq](https://jqlang.org) expression on the [JSON fields](docs/reference.md#json-output).
-  You don't need jq installed.
-- If you find it helpful, consider putting it in your `AGENTS.md`
+[Commands by use case](docs/commands.md) has more examples, and `agls help` describes every command and flag.
 
 ### Other machines
 
@@ -99,10 +89,10 @@ name = "laptop"
 ssh = "me@laptop.example"
 ```
 
-To make `-a` the default, put `always_all_hosts = true` at the top of that file.
+To make `-a` the default, put `always_all_hosts = true` under `[general]` in that file.
 
 It also finds machines saved in [Herdr](https://herdr.dev) and Rex.
-[docs/config.toml.example](docs/config.toml.example) describes every setting, and the
+`agls doctor` checks the config file. [docs/config.toml.example](docs/config.toml.example) describes every setting, and the
 [reference](docs/reference.md#other-machines) how agls reaches the machines.
 
 ## Security
@@ -127,6 +117,8 @@ Issues are welcome; pull requests are only open to collaborators for now:
 
 ## Docs
 
+- [Commands](docs/commands.md): what to run for each use case
+- [Screenshots](docs/screenshots.md): what each command prints
 - [Reference](docs/reference.md): other machines, JSON output, and where the data comes from
 - [Supported agents](docs/work-in-progress.md): what works for Claude Code and Codex, and what's
   unfinished

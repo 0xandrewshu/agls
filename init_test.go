@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agls/internal/config"
 )
 
 func TestInit(t *testing.T) {
@@ -25,11 +27,11 @@ func TestInit(t *testing.T) {
 		if err := createConfig(dir, strings.NewReader(c.answers), &out, &errs); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		got, err := loadConfig(dir)
+		got, err := config.LoadConfig(dir)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if got.Summary.EnableAI != c.ai || got.AlwaysAllHosts || len(got.Hosts) != 0 {
+		if got.Summary.EnableAI != c.ai || got.General.AlwaysAllHosts || len(got.Hosts) != 0 {
 			t.Errorf("%s: config %+v", c.name, got)
 		}
 		if strings.Contains(out.String(), "give an AI agent") != c.remote {
@@ -57,7 +59,7 @@ func TestInitWithoutTerminal(t *testing.T) {
 	if strings.Contains(out.String(), "[y/N]") || !strings.Contains(errs.String(), "config.json") {
 		t.Errorf("output:\n%s\nerrors:\n%s", &out, &errs)
 	}
-	if c, err := loadConfig(dir); err != nil || c.Summary.EnableAI {
+	if c, err := config.LoadConfig(dir); err != nil || c.Summary.EnableAI {
 		t.Errorf("config %+v, %v", c, err)
 	}
 }

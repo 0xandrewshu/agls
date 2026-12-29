@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	_ "embed" // for exampleConfig
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	_ "embed" // for exampleConfig
+
+	"agls/internal/config"
+
 	"github.com/BurntSushi/toml"
+
+	"agls/internal/cli"
 )
 
 // exampleConfig is what `agls init` starts from. It has every setting.
@@ -30,7 +35,7 @@ config file that's already there.`
 
 	// The example's introduction ends where its first section starts, and the
 	// update channels, which most users don't need, are its last section.
-	firstSection  = "# --- Other machines ---"
+	firstSection  = "# --- General ---"
 	updateSection = "# --- Updates ---"
 
 	initIntro = `# agls settings, from "agls init". The values are the defaults, except for your
@@ -51,12 +56,12 @@ func initConfig(args []string, stdout, stderr io.Writer) error {
 	if err := noArgs("init", initHelp, args, stderr); err != nil {
 		return err
 	}
-	dir, err := configDir()
+	dir, err := config.ConfigDir()
 	if err != nil {
 		return err
 	}
 	var answers io.Reader // nil: don't ask, as nobody would answer
-	if isTerminal(os.Stdin) {
+	if cli.IsTerminal(os.Stdin) {
 		answers = os.Stdin
 	}
 	return createConfig(dir, answers, stdout, stderr)
@@ -64,7 +69,7 @@ func initConfig(args []string, stdout, stderr io.Writer) error {
 
 func createConfig(dir string, in io.Reader, stdout, stderr io.Writer) error {
 	file := filepath.Join(dir, "config.toml")
-	shown := dash(shortPath(file, userHome()))
+	shown := cli.Dash(cli.ShortPath(file, cli.UserHome()))
 	exists := fmt.Errorf("%s already exists, so nothing was changed", shown)
 	// Before the questions, and Lstat as a broken link is somebody's file too.
 	if _, err := os.Lstat(file); err == nil {
@@ -162,7 +167,7 @@ func newConfig(a initAnswers) (string, error) {
 	if a.ai {
 		text = strings.Replace(text, "\nenable_ai = false\n", "\nenable_ai = true\n", 1)
 	}
-	var c config
+	var c config.Config
 	if _, err := toml.Decode(text, &c); err != nil {
 		return "", err
 	}

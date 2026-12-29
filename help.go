@@ -1,28 +1,44 @@
 package main
 
 import (
+	"flag"
+	"fmt"
 	"io"
+
+	"agls/internal/tui"
+
+	"agls/internal/summary"
+
+	"agls/internal/trace"
+
+	"agls/internal/remote"
 )
 
 const helpText = `agls lists the Claude Code and Codex agents running on this machine and others, and prints
 their transcripts ("traces").
 
 Usage:
-  ` + agentsSyntax + `
-  ` + sessionsSyntax + `
-  ` + tracesSyntax + `
-  ` + liveSyntax + `
-  ` + summarySyntax + `
-  ` + tuiSyntax + `
+  ` + remote.AgentsSyntax + `
+  ` + trace.SessionsSyntax + `
+  ` + trace.TracesSyntax + `
+  ` + trace.LiveSyntax + `
+  ` + summary.Syntax + `
+  ` + tui.Syntax + `
 
 Other:
   ` + initSyntax + `
+  agls doctor
   agls version [--list [CHANNEL]]
   agls update [--version V]
-  ` + recipesSyntax + `
+  ` + trace.RecipesSyntax + `
   agls help
 
 Flags may come before or after other arguments. Write short flags separately (-a -j, not -aj).
+
+Without arguments, agls prints a short usage message, or runs the command that
+"default_command" under [general] in the config file (~/.config/agls/config.toml) names:
+agents, sessions, trace, live, summary or tui. Flags need the command: "agls tui -a", not
+"agls -a".
 
 agls agents
 
@@ -35,9 +51,9 @@ agls agents
       Also ask the other machines, over SSH: those in the config file
       (~/.config/agls/config.toml), Herdr and Rex. The MACHINE column says where each agent is;
       "local" is this machine. A machine that fails is a warning on stderr; the exit status is
-      non-zero only if none answered. "always_all_hosts = true" at the top of the config file
-      makes -a the default for every command that has it, except with -c; -a=false then asks
-      only this machine.
+      non-zero only if none answered. "always_all_hosts = true" under [general] in the
+      config file makes -a the default for every command that has it, except with -c; -a=false
+      then asks only this machine.
 
   -H, --host HOST
       Ask only the machine HOST, over SSH, even with "always_all_hosts" on. HOST is a name from
@@ -117,7 +133,7 @@ agls sessions
 agls trace [SESSION-ID|INDEX]
 
   Prints a session's transcript, running or ended, as text with colors: the user's prompts and
-  the agent's replies, as "-k ` + tracesFilter + `" does. -k and -o format it differently,
+  the agent's replies, as "-k ` + trace.TracesFilter + `" does. -k and -o format it differently,
   and -r prints the file itself. Take the ID from "agls sessions". Without one, it picks the
   agent running in the current directory. Looks only on this machine, unless given -a or -H.
 
@@ -144,7 +160,7 @@ agls trace [SESSION-ID|INDEX]
   -k, --jq-output-filter-key KEY[,ADDON...]
       Format the transcript with a ready-made filter, which prints JSON lines, then any addons,
       from left to right. Addons pick turns or make it readable text. In first_N and last_N, N
-      is a number from 1 to 100. Default: ` + tracesFilter + `. Giving -k replaces all of
+      is a number from 1 to 100. Default: ` + trace.TracesFilter + `. Giving -k replaces all of
       it but the base filter, so add fmt_shell to keep the colored text. "agls jq" lists the
       keys and their aliases:
         agls trace -k user SESSION-ID
@@ -163,9 +179,9 @@ agls live
 
   Prints one JSON document with what each running agent on this machine has been doing, idle
   ones included. By default, shows the user's prompts and the agent's replies in the last 10
-  turns, as "-k ` + liveFilter + `" does:
+  turns, as "-k ` + trace.LiveFilter + `" does:
     {"generated_at_ms", "hosts": [{"name", "source", "ok", "error"}],
-     "sessions": [{"host", "agent_cli", "session_id", "session_match", "name",
+     "sessions": [{"host", "agent_cli", "session_id", "session_match", "background", "name",
                    "status", "model", "pid", "elapsed_secs", "cwd",
                    "project_name", "git_branch", "transcript_path", "error",
                    "trace": [...]}]}
@@ -197,10 +213,12 @@ agls summary
   each agent on one line:
     QUICK            waiting for something that takes a few minutes
     LONG             waiting for something that needs a sitting, such as labelling
-    NOT SUMMARIZED   the model said nothing about it
+    NOT SUMMARIZED   unknown: the model left it out, or its conversation can't be read
     WAITING ON A JOB needs nothing from you, and will go on by itself
     WORKING          at work, with what it's doing
+    NO MESSAGES YET  just started; named only, unless given -v
     NOTHING NEEDED   named only, unless given -v
+    BACKGROUND       every background session, whatever it needs; named only, unless given -v
   A waiting agent's line starts with a word for what it needs first: Decision, Approve, Label,
   Review, Answer, Login, Secret, Manual, Run or Spend, or another if the model finds none fits.
   Then it says what, and how many more there are. With -s, what a question or action link asks
@@ -253,7 +271,7 @@ agls summary
       what it asks or is for. It uses OSC 8 hyperlinks, which iTerm2, kitty, WezTerm, Ghostty,
       Windows Terminal and GNOME Terminal support, among others. A terminal without them shows
       only the label.
-      "summary_short_url = true" at the top of the config file makes -s the default, and
+      "summary_short_url = true" under [general] in the config file makes -s the default, and
       -s=false prints full URLs for one run. Update agls before adding it: an older one ignores
       the whole file.
       Piped output and --json keep the full URLs.
@@ -262,7 +280,7 @@ agls summary
       Print JSON instead, ordered waiting first and at work last. Unknown values are absent:
       {"generated_at_ms", "hosts": [{"name", "source", "ok", "error"}],
        "sessions": [{"agent": {"host", "agent_cli", "model", "status", "pid", "elapsed_secs",
-                               "cwd", "project_name", "git_branch"},
+                               "cwd", "project_name", "git_branch", "background"},
                      "session": {"session_id", "session_match", "name", "transcript_path",
                                  "size_bytes", "modified_at_ms"},
                      "state", "doing", "needs", "asks": [{"kind", "ask"}], "effort",
@@ -288,11 +306,14 @@ agls tui
   Colors are off if $NO_COLOR is set.
 
   The sections are numbered from 1 in the order listed: QUICK, LONG, NOT SUMMARIZED, WAITING
-  ON A JOB, WORKING and NOTHING NEEDED, which starts collapsed. One with no agents isn't listed
-  and takes no number.
+  ON A JOB, WORKING, NO MESSAGES YET, NOTHING NEEDED and BACKGROUND. The last two start
+  collapsed, and BACKGROUND is every background session, whatever it needs. One with no agents
+  isn't listed and takes no number.
 
   It opens at once and fills in as the machines answer, their conversations are read and the
-  model summarizes them. Until then, tool calls can't be shown.
+  model summarizes them. Until then, tool calls can't be shown. An agent that the model is
+  still summarizing has a spinner beside it. On a refresh all do, until it's known which ones
+  need a new summary.
 
   It gets the agents as "agls summary" does, so with "enable_ai = true" it sends excerpts to
   Anthropic in the same way, at the start and on each refresh, automatic ones included.
@@ -351,6 +372,13 @@ agls init
   agent to add them. Enter means no. Without a terminal it asks nothing and uses the defaults.
   If the file already exists, it changes nothing and exits non-zero.
 
+agls doctor
+  Checks the config file, and lists everything wrong with it. An error makes agls ignore the
+  whole file: broken TOML (only the first is found), an unknown or misplaced setting, or a
+  value agls can't use. A warning is something extra, which the rest of the file works without:
+  a setting that no longer does anything, a machine listed twice, or a leftover config.json.
+  It changes nothing and contacts no machine. It exits non-zero if there is an error.
+
 agls version
   Prints this version and whether its update channel has a newer one.
   A config setting this agls doesn't know, such as a newer one's, is only a warning here.
@@ -386,4 +414,18 @@ func printText(name, about, text string, args []string, stdout, stderr io.Writer
 	}
 	_, err := io.WriteString(stdout, text)
 	return err
+}
+
+// noArgs parses a command that takes nothing but --help.
+func noArgs(name, help string, args []string, stderr io.Writer) error {
+	flags := flag.NewFlagSet("agls "+name, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { _, _ = fmt.Fprintf(stderr, "Usage: agls %s\n\n%s\n", name, help) }
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("%s takes no arguments", name)
+	}
+	return nil
 }
