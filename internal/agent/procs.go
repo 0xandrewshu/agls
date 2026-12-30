@@ -332,6 +332,26 @@ func procFiles(pids []int) map[int]processFiles {
 	return files
 }
 
+// startTicks returns when a process started, in clock ticks since boot, or ""
+// where there is no /proc. Unlike a time of day, it never changes.
+func startTicks(pid int) string {
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
+	}
+	return parseStartTicks(string(stat))
+}
+
+// parseStartTicks reads field 22 of /proc/<pid>/stat. Field 2, the name in
+// parentheses, can itself hold spaces and parentheses.
+func parseStartTicks(stat string) string {
+	fields := strings.Fields(stat[strings.LastIndex(stat, ")")+1:])
+	if len(fields) < 20 {
+		return ""
+	}
+	return fields[19]
+}
+
 // parseLsof reads `lsof -Fpfn` output: one field per line, tagged by its first
 // byte (p = process, f = descriptor, n = name).
 func parseLsof(out string) map[int]processFiles {

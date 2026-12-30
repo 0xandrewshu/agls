@@ -109,7 +109,7 @@ func CollectAgents(now time.Time) (sessions []Session, warnings []string, codexE
 		}
 		switch a.cli {
 		case "claude":
-			enrichClaude(&s, claudeRoot)
+			enrichClaude(&s, claudeRoot, startTicks(p.PID))
 			if isUnusedSpare(s) {
 				continue
 			}

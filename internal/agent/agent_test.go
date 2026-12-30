@@ -74,15 +74,53 @@ func TestEnrichClaude(t *testing.T) {
 {"type":"assistant","message":{"model":"<synthetic>"}}
 `)
 	s := Session{PID: 10, StartedAtMS: 99000}
-	enrichClaude(&s, root)
+	enrichClaude(&s, root, "")
 	if s.SessionID != "abc-1" || s.Model != "model-a" || s.CWD != "/work/p" || s.Status != "busy" {
 		t.Errorf("session = %+v", s)
 	}
 
 	reused := Session{PID: 10, StartedAtMS: 500000}
-	enrichClaude(&reused, root)
+	enrichClaude(&reused, root, "")
 	if reused.SessionID != "" {
 		t.Error("used a record older than the process")
+	}
+}
+
+// On a machine whose clock since boot stops during sleep, ps reports a start
+// hours after the record was written.
+func TestEnrichClaudeClockDrift(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sessions", "10.json"),
+		`{"pid":10,"sessionId":"abc-1","startedAt":1000000,"procStart":"65781"}`)
+	s := Session{PID: 10, StartedAtMS: 9000000, ElapsedSecs: 60}
+	enrichClaude(&s, root, "65781")
+	if s.SessionID != "abc-1" || s.StartedAtMS != 1000000 || s.ElapsedSecs != 8060 {
+		t.Errorf("session = %+v", s)
+	}
+
+	reused := Session{PID: 10, StartedAtMS: 1000000}
+	enrichClaude(&reused, root, "70000")
+	if reused.SessionID != "" {
+		t.Error("used the record of an earlier process with the same PID")
+	}
+
+	// A macOS record's procStart is a date, so the times decide.
+	writeFile(t, filepath.Join(root, "sessions", "11.json"),
+		`{"pid":11,"sessionId":"abc-2","startedAt":1000000,"procStart":"Thu Jan  1 00:16:40 1970"}`)
+	dated := Session{PID: 11, StartedAtMS: 1000000}
+	enrichClaude(&dated, root, "65781")
+	if dated.SessionID != "abc-2" {
+		t.Error("rejected a record whose procStart isn't in ticks")
+	}
+}
+
+func TestParseStartTicks(t *testing.T) {
+	stat := "10 (a (b) c) S 1 10 10 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 11 0 65781 123 456"
+	if got := parseStartTicks(stat); got != "65781" {
+		t.Errorf("parseStartTicks = %q, want 65781", got)
+	}
+	if got := parseStartTicks(""); got != "" {
+		t.Errorf("parseStartTicks of nothing = %q", got)
 	}
 }
 
@@ -90,7 +128,7 @@ func TestEnrichClaudeBackground(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "sessions", "10.json"), `{"pid":10,"startedAt":100000,"kind":"bg"}`)
 	s := Session{PID: 10, StartedAtMS: 99000, TTY: "ttys003"}
-	enrichClaude(&s, root)
+	enrichClaude(&s, root, "")
 	if !s.Background || s.TTY != "" {
 		t.Errorf("session = %+v", s)
 	}

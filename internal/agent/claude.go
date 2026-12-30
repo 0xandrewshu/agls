@@ -18,20 +18,27 @@ type claudeRecord struct {
 	SessionID string `json:"sessionId"`
 	CWD       string `json:"cwd"`
 	StartedAt int64  `json:"startedAt"`
+	ProcStart string `json:"procStart"` // on Linux, what startTicks returns; a date on macOS
 	Version   string `json:"version"`
 	Name      string `json:"name"`
 	Status    string `json:"status"`
 	Kind      string `json:"kind"` // "bg" for a background session
 }
 
-func enrichClaude(s *Session, root string) {
+// enrichClaude fills in what the process's record says. ticks is its startTicks.
+func enrichClaude(s *Session, root, ticks string) {
 	data, err := os.ReadFile(filepath.Join(root, "sessions", strconv.Itoa(s.PID)+".json")) //nolint:gosec // G304: the user's own config dir
 	if err != nil {
 		return
 	}
 	var r claudeRecord
-	if json.Unmarshal(data, &r) != nil || !r.matches(s.PID, s.StartedAtMS) {
+	if json.Unmarshal(data, &r) != nil || !r.matches(s.PID, s.StartedAtMS, ticks) {
 		return
+	}
+	// The record is this process's, so if ps puts the start later, ps is wrong.
+	if late := s.StartedAtMS - r.StartedAt; r.StartedAt > 0 && late > startSlackMS {
+		s.StartedAtMS -= late
+		s.ElapsedSecs += late / 1000
 	}
 	s.SessionID, s.Name, s.Status, s.Version = r.SessionID, r.Name, r.Status, r.Version
 	s.ConfigRoot = root
@@ -54,8 +61,17 @@ func enrichClaude(s *Session, root string) {
 }
 
 // matches rejects a record left behind by an earlier process with the same PID.
-func (r claudeRecord) matches(pid int, procStartMS int64) bool {
-	return r.PID == pid && r.StartedAt >= procStartMS-startSlackMS
+// It goes by start ticks if both sides have them. The time ps gives is only a
+// fallback: on Linux it's counted from boot by a clock that can stop while the
+// machine sleeps, as under WSL, which makes a process look hours too young.
+func (r claudeRecord) matches(pid int, procStartMS int64, ticks string) bool {
+	if r.PID != pid {
+		return false
+	}
+	if _, err := strconv.ParseUint(r.ProcStart, 10, 64); err == nil && ticks != "" {
+		return r.ProcStart == ticks
+	}
+	return r.StartedAt >= procStartMS-startSlackMS
 }
 
 const plainIDChars = "-_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
